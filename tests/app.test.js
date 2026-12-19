@@ -20,28 +20,6 @@ let adminCookie;
 let adminCsrf;
 let tempDirectory;
 
-const ollamaFetch = async (url, options = {}) => {
-  assert.equal(options.redirect, "error");
-  const path = new URL(url).pathname;
-  if (path === "/api/tags") {
-    return new Response(JSON.stringify({ models: [{ name: "qwen3:4b" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
-  }
-  if (path === "/api/chat") {
-    const payload = JSON.parse(options.body);
-    assert.equal(payload.model, "qwen3:4b");
-    assert.equal(payload.think, false);
-    assert.equal(payload.messages[0].role, "system");
-    const stream = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('{"message":{"content":"Hello "},"done":false}\n{"message":{"content":"from local."},"done":false}\n{"done":true}\n'));
-        controller.close();
-      },
-    });
-    return new Response(stream, { status: 200, headers: { "Content-Type": "application/x-ndjson" } });
-  }
-  return new Response("not found", { status: 404 });
-};
-
 async function request(path, { method = "GET", cookie, csrf, body, origin, host, authorization, extraHeaders = {} } = {}) {
   const headers = { ...extraHeaders };
   if (cookie) headers.Cookie = cookie;
@@ -79,7 +57,7 @@ function cookieFrom(response, name) {
   return `${name}=${match[1]}`;
 }
 
-async function issueToken({ label, usageLimit = "", accountId = "", rank, friend = false, features = ["bookmarks", "history", "settings", "assistant"], permissions = ["browse", "bookmarks", "history", "settings", "assistant"] } = {}) {
+async function issueToken({ label, usageLimit = "", accountId = "", rank, friend = false, features = ["bookmarks", "history", "settings", "games"], permissions = ["browse", "bookmarks", "history", "settings", "games"] } = {}) {
   const { response, data } = await request("/api/admin/tokens", {
     method: "POST", cookie: adminCookie, csrf: adminCsrf,
     body: {
@@ -107,10 +85,8 @@ before(async () => {
     gamePort: 0,
     appOrigin: "https://configured-ui.example",
     adminPassword: password,
-    aiAutostart: false,
     desktopSecret: "a".repeat(64),
     userLoginLimit: 100,
-    ollamaFetch,
   });
   await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${app.server.address().port}`;
@@ -441,20 +417,9 @@ test("hashes invitation tokens, enforces permissions, and persists bookmarks, hi
   assert.equal(recognizedTld.data.url, "https://example.com/search");
 
   const caps = await request("/api/capabilities", { cookie: userCookie });
-  assert.equal(caps.data.ai.allowed, true);
-  assert.equal(caps.data.ai.modelInstalled, true);
+  assert.equal(Object.hasOwn(caps.data, "ai"), false);
   assert.equal(caps.data.desktopControl.available, false);
   assert.equal(caps.data.downloads.available, false);
-
-  const chat = await request("/api/ai/chat", {
-    method: "POST", cookie: userCookie, csrf: userCsrf,
-    body: { messages: [{ role: "user", content: "Hello" }] },
-  });
-  assert.equal(chat.response.status, 200);
-  assert.match(chat.response.headers.get("content-type"), /text\/event-stream/);
-  const streamedText = chat.data.split("\n").filter((line) => line.startsWith("data: "))
-    .map((line) => JSON.parse(line.slice(6)).text ?? "").join("");
-  assert.equal(streamedText, "Hello from local.");
 
   const revoked = await request(`/api/admin/tokens/${issued.item.id}/revoke`, {
     method: "POST", cookie: adminCookie, csrf: adminCsrf, body: {},
@@ -651,16 +616,11 @@ test("feature grants are enforced and the administrator can revoke and audit acc
   const issued = await issueToken({ label: "Browse only", features: [], permissions: ["browse"] });
   const login = await signIn(issued.token);
   const cookie = cookieFrom(login.response, "nj_session");
-  const chatDenied = await request("/api/ai/chat", {
-    method: "POST", cookie, csrf: login.data.csrf, body: { messages: [{ role: "user", content: "Hello" }] },
-  });
-  assert.equal(chatDenied.response.status, 403);
-  assert.equal(chatDenied.data.code, "permission_denied");
   const result = await request("/api/settings", { cookie });
   assert.equal(result.response.status, 403);
   const summary = await request("/api/admin/summary", { cookie: adminCookie });
   assert.equal(summary.response.status, 200);
-  assert.ok(summary.data.localAi);
+  assert.equal(Object.hasOwn(summary.data, "localAi"), false);
   const audit = await request("/api/admin/audit?limit=100", { cookie: adminCookie });
   assert.ok(audit.data.items.some((item) => item.action === "session.created" && item.subject === issued.item.accountId));
 });
@@ -685,28 +645,23 @@ test("owner CLI creates one-time invitations and revokes their active session", 
   assert.equal(listed.items.find((item) => item.id === created.id).status, "revoked");
 });
 
-test("provides the five built-in ranks and protects built-in presets", async () => {
+test("provides the four built-in ranks and protects built-in presets", async () => {
   const ranks = await runAdminCommand(["ranks"], { databasePath: join(tempDirectory, "nightjar.sqlite") });
   const byId = new Map(ranks.items.map((rank) => [rank.id, rank]));
-  assert.deepEqual(["basic", "basic-plus", "ai", "full-minus", "owner"].map((id) => byId.get(id)?.label), ["Basic", "Basic+", "AI", "Full-", "Owner"]);
-  assert.deepEqual(byId.get("basic").features, ["assistant", "games"]);
-  assert.deepEqual(byId.get("basic-plus").features, ["bookmarks", "history", "assistant", "games"]);
-  assert.deepEqual(byId.get("ai").features, ["bookmarks", "history", "assistant", "games"]);
-  assert.ok(!byId.get("ai").features.includes("settings"));
+  assert.deepEqual(["basic", "basic-plus", "full-minus", "owner"].map((id) => byId.get(id)?.label), ["Basic", "Basic+", "Full-", "Owner"]);
+  assert.deepEqual(byId.get("basic").features, ["games"]);
+  assert.deepEqual(byId.get("basic-plus").features, ["bookmarks", "history", "games"]);
+  assert.equal(byId.has("ai"), false);
   assert.ok(byId.get("full-minus").features.includes("settings"));
   assert.deepEqual(byId.get("owner").features, byId.get("full-minus").features);
   const basicToken = await runAdminCommand(["token", "make", "Basic invite", "basic"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
-  assert.deepEqual(basicToken.features, ["assistant", "games"]);
+  assert.deepEqual(basicToken.features, ["games"]);
   const basicPlusToken = await runAdminCommand(["token", "make", "Basic plus invite", "basic-plus"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
-  assert.deepEqual(basicPlusToken.features, ["bookmarks", "history", "assistant", "games"]);
-  const aiToken = await runAdminCommand(["token", "make", "AI invite", "ai"], {
-    databasePath: join(tempDirectory, "nightjar.sqlite"),
-  });
-  assert.equal(aiToken.rank, "ai");
+  assert.deepEqual(basicPlusToken.features, ["bookmarks", "history", "games"]);
   const fullToken = await runAdminCommand(["token", "make", "Full invite", "full-minus"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
@@ -737,6 +692,48 @@ test("provides the five built-in ranks and protects built-in presets", async () 
   assert.deepEqual(preserved.features, customToken.features);
   assert.equal((await runAdminCommand(["tokens"], { databasePath: join(tempDirectory, "nightjar.sqlite") })).type, "tokens");
   assert.equal((await runAdminCommand(["accounts"], { databasePath: join(tempDirectory, "nightjar.sqlite") })).type, "accounts");
+});
+
+test("removes legacy AI rank grants without upgrading access", async () => {
+  const databasePath = join(tempDirectory, "legacy-ai.sqlite");
+  let legacyApp = await createApp({ databasePath, adminPassword: password });
+  try {
+    legacyApp.db.prepare("INSERT INTO ranks(id, label, permissions_json, features_json, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run("ai", "AI", JSON.stringify(["browse", "bookmarks", "history", "assistant", "games"]), JSON.stringify(["bookmarks", "history", "assistant", "games"]), new Date().toISOString());
+    const invite = await runAdminCommand(["token", "make", "Legacy AI invite", "basic-plus"], { databasePath });
+    const permissions = JSON.stringify(["browse", "bookmarks", "history", "assistant", "games"]);
+    const features = JSON.stringify(["bookmarks", "history", "assistant", "games"]);
+    legacyApp.db.prepare("UPDATE accounts SET rank = 'ai', permissions_json = ?, features_json = ?, settings_json = ? WHERE id = ?")
+      .run(permissions, features, JSON.stringify({ toolbarOrder: ["assistant-open", "games-open"] }), invite.accountId);
+    legacyApp.db.exec("ALTER TABLE tokens ADD COLUMN ai_usage_count INTEGER NOT NULL DEFAULT 0");
+    legacyApp.db.prepare("UPDATE tokens SET rank = 'ai', permissions_json = ? WHERE id = ?")
+      .run(permissions, invite.id);
+    legacyApp.db.prepare("UPDATE site_settings SET value_json = ? WHERE key = 'controls'")
+      .run(JSON.stringify({ maintenanceMode: false, invitationsEnabled: true, assistantEnabled: true }));
+    legacyApp.db.prepare("DELETE FROM schema_migrations WHERE version = 11").run();
+  } finally {
+    legacyApp.stop();
+    legacyApp.db.close();
+  }
+
+  const migratedApp = await createApp({ databasePath, adminPassword: password });
+  try {
+    const account = migratedApp.db.prepare("SELECT rank, permissions_json, features_json, settings_json FROM accounts LIMIT 1").get();
+    const token = migratedApp.db.prepare("SELECT rank, permissions_json FROM tokens LIMIT 1").get();
+    assert.equal(account.rank, "basic-plus");
+    assert.equal(token.rank, "basic-plus");
+    assert.deepEqual(JSON.parse(account.permissions_json), ["browse", "bookmarks", "history", "games"]);
+    assert.deepEqual(JSON.parse(account.features_json), ["bookmarks", "history", "games"]);
+    assert.deepEqual(JSON.parse(account.settings_json).toolbarOrder, ["games-open"]);
+    assert.deepEqual(JSON.parse(token.permissions_json), ["browse", "bookmarks", "history", "games"]);
+    assert.equal(migratedApp.db.prepare("SELECT id FROM ranks WHERE id = 'ai'").get(), undefined);
+    assert.equal(migratedApp.db.prepare("PRAGMA table_info(tokens)").all().some((column) => column.name === "ai_usage_count"), false);
+    const controls = JSON.parse(migratedApp.db.prepare("SELECT value_json FROM site_settings WHERE key = 'controls'").get().value_json);
+    assert.equal(Object.hasOwn(controls, "assistantEnabled"), false);
+  } finally {
+    migratedApp.stop();
+    migratedApp.db.close();
+  }
 });
 
 test("owner can manage ranks and review private support requests", async () => {
@@ -798,10 +795,9 @@ test("Owner rank is server-authorized and the token dashboard never exposes secr
   assert.equal(dashboard.data.summary.total, dashboard.data.tokens.length);
   const item = dashboard.data.tokens.find((token) => token.id === invitation.item.id);
   assert.deepEqual(Object.keys(item).sort(), [
-    "aiLimit", "aiUsed", "createdAt", "expiresAt", "id", "limit", "rank", "revokedAt", "status", "tokenIdMasked", "used",
+    "createdAt", "expiresAt", "id", "limit", "rank", "revokedAt", "status", "tokenIdMasked", "used",
   ].sort());
   assert.equal(item.tokenIdMasked, `••••${item.id.slice(-6)}`);
-  assert.equal(item.aiLimit, 20);
   assert.equal(item.status, "active");
   const serialized = JSON.stringify(dashboard.data);
   assert.ok(!serialized.includes(invitation.token));
@@ -924,37 +920,12 @@ test("project areas are private to each signed-in account", async () => {
   assert.equal(renamed.data.item.label, "Alex's Writing");
 });
 
-test("Basic AI quota is token-scoped and Full- customization is permission-gated", async () => {
-  const basic = await issueToken({ label: "Basic AI quota", rank: "basic", permissions: ["browse", "assistant"], features: ["assistant"] });
+test("Full- customization is permission-gated", async () => {
+  const basic = await issueToken({ label: "Basic account", rank: "basic", permissions: ["browse", "games"], features: ["games"] });
   const basicLogin = await signIn(basic.token);
   assert.equal(basicLogin.response.status, 200, JSON.stringify(basicLogin.data));
   const basicCookie = cookieFrom(basicLogin.response, "nj_session");
-  app.db.prepare("UPDATE tokens SET ai_usage_count = 20 WHERE id = ?").run(basic.item.id);
-  const exhausted = await request("/api/capabilities", { cookie: basicCookie });
-  assert.equal(exhausted.data.ai.allowed, false);
-  assert.deepEqual(exhausted.data.ai.usage, { limit: 20, used: 20, remaining: 0 });
-  const blocked = await request("/api/ai/chat", {
-    method: "POST", cookie: basicCookie, csrf: basicLogin.data.csrf,
-    body: { messages: [{ role: "user", content: "one more" }] },
-  });
-  assert.equal(blocked.response.status, 429);
-  assert.equal(blocked.data.code, "ai_quota_exhausted");
-
-  const ai = await issueToken({ label: "Unlimited AI", rank: "ai", permissions: ["browse", "bookmarks", "history", "assistant"], features: ["bookmarks", "history", "assistant"] });
-  const aiLogin = await signIn(ai.token);
-  assert.equal(aiLogin.response.status, 200, JSON.stringify(aiLogin.data));
-  const aiCookie = cookieFrom(aiLogin.response, "nj_session");
-  app.db.prepare("UPDATE tokens SET ai_usage_count = 999 WHERE id = ?").run(ai.item.id);
-  const response = await request("/api/ai/chat", {
-    method: "POST", cookie: aiCookie, csrf: aiLogin.data.csrf,
-    body: { messages: [{ role: "user", content: "hello" }] },
-  });
-  assert.equal(response.response.status, 200);
-  assert.match(response.data, /Hello /);
-  assert.match(response.data, /from local\./);
-  assert.equal(app.db.prepare("SELECT ai_usage_count FROM tokens WHERE id = ?").get(ai.item.id).ai_usage_count, 1000);
-
-  const customOrder = ["admin-link", "help-open", "settings-open", "theme-toggle", "open-regular", "games-open", "assistant-open", "downloads-open", "history-open", "bookmarks-open"];
+  const customOrder = ["admin-link", "help-open", "settings-open", "theme-toggle", "open-regular", "games-open", "downloads-open", "history-open", "bookmarks-open"];
   const denied = await request("/api/settings", {
     method: "PUT", cookie: basicCookie, csrf: basicLogin.data.csrf,
     body: { settings: { ...basicLogin.data.account.settings, customTitle: "Not allowed", customIcon: "X", toolbarOrder: customOrder } },
@@ -994,11 +965,11 @@ test("owner account and site controls are enforced server-side", async () => {
   assert.equal(ticketClaims.audience, "nightjar-linux-companion");
   assert.ok(ticketClaims.expiresAt > Date.now());
   const userInvite = await issueToken({ label: "Managed account", rank: "full-minus" });
-  const assistantInvite = await issueToken({ label: "AI control account", rank: "full-minus" });
+  const secondInvite = await issueToken({ label: "Second test account", rank: "full-minus" });
   const userLogin = await signIn(userInvite.token);
   const userCookie = cookieFrom(userLogin.response, "nj_session");
-  const assistantLogin = await signIn(assistantInvite.token);
-  const assistantCookie = cookieFrom(assistantLogin.response, "nj_session");
+  const secondLogin = await signIn(secondInvite.token);
+  const secondCookie = cookieFrom(secondLogin.response, "nj_session");
 
   const currentAccounts = await request("/api/admin/accounts", { cookie: adminCookie });
   const account = currentAccounts.data.items.find((item) => item.id === userInvite.item.accountId);
@@ -1023,7 +994,7 @@ test("owner account and site controls are enforced server-side", async () => {
   assert.equal(defaults.response.status, 200);
   const disabled = await request("/api/admin/site-controls", {
     method: "PATCH", cookie: adminCookie, csrf: adminCsrf,
-    body: { maintenanceMode: false, invitationsEnabled: false, assistantEnabled: false },
+    body: { maintenanceMode: false, invitationsEnabled: false },
   });
   assert.equal(disabled.response.status, 200);
   const createBlocked = await request("/api/admin/tokens", {
@@ -1033,23 +1004,16 @@ test("owner account and site controls are enforced server-side", async () => {
   await assert.rejects(runAdminCommand(["token", "make", "Blocked invite", "basic"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   }), /Invitation creation is disabled/);
-  const aiBlocked = await request("/api/ai/chat", {
-    method: "POST", cookie: assistantCookie, csrf: assistantLogin.data.csrf,
-    body: { messages: [{ role: "user", content: "hello" }] },
-  });
-  assert.equal(aiBlocked.response.status, 403);
-  assert.equal(aiBlocked.data.code, "assistant_disabled");
-
   const maintenance = await request("/api/admin/site-controls", {
     method: "PATCH", cookie: adminCookie, csrf: adminCsrf,
-    body: { maintenanceMode: true, invitationsEnabled: false, assistantEnabled: false },
+    body: { maintenanceMode: true, invitationsEnabled: false },
   });
   assert.equal(maintenance.response.status, 200);
-  assert.equal((await request("/api/session", { cookie: assistantCookie })).response.status, 503);
+  assert.equal((await request("/api/session", { cookie: secondCookie })).response.status, 503);
   assert.equal((await request("/api/admin/summary", { cookie: adminCookie })).response.status, 200);
   const restored = await request("/api/admin/site-controls", {
     method: "PATCH", cookie: adminCookie, csrf: adminCsrf,
-    body: { maintenanceMode: false, invitationsEnabled: true, assistantEnabled: true },
+    body: { maintenanceMode: false, invitationsEnabled: true },
   });
   assert.equal(restored.response.status, 200);
   const revoked = await request(`/api/admin/accounts/${account.id}/revoke`, {
@@ -1069,8 +1033,6 @@ test("optional TOTP is required for the owner console when configured", async ()
       databasePath: join(path, "nightjar.sqlite"),
       adminPassword: password,
       totpSecret: secret,
-      aiAutostart: false,
-      ollamaFetch,
     });
     await new Promise((resolve) => totpApp.server.listen(0, "127.0.0.1", resolve));
     const address = `http://127.0.0.1:${totpApp.server.address().port}`;

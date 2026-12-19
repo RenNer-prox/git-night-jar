@@ -17,12 +17,11 @@ Create options:
   --account-id <uuid>             Add an invitation to an existing account
   --uses <number|unlimited>       Successful sign-ins for this invitation
   --expires <date-or-timestamp>   Expiration, e.g. 2026-12-31
-  --rank <rank-id>                basic,basic-plus,ai,full-minus,owner
-  --permissions <list>            browse,bookmarks,history,settings,assistant,games,support
-  --features <list|none>          bookmarks,history,settings,assistant,games,support
+  --rank <rank-id>                basic,basic-plus,full-minus,owner
+  --permissions <list>            browse,bookmarks,history,settings,games,support
+  --features <list|none>          bookmarks,history,settings,games,support
 
-Basic and Basic+ receive 20 lifetime local AI requests per token; AI, Full- and
-Owner receive unlimited local AI. Only the explicitly assigned Owner rank can
+Only the explicitly assigned Owner rank can
 access the owner console. Features require matching permissions. Invitations
 are single-use; the raw token is printed once and must be shared privately.`);
 }
