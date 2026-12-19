@@ -58,7 +58,7 @@
 .token-permissions span { padding: 3px 5px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font-size: 8px; }
 .table-card { padding: 0; overflow: hidden; }
 .table-card > .section-title { margin: 0; padding: 15px 16px; border-bottom: 1px solid var(--border); }
-.table-card > #token-table, .table-card > #session-table, .table-card > #audit-table { padding: 0 10px 10px; }
+.table-card > #token-table, .table-card > #session-table, .table-card > #audit-table, .table-card > #moderation-table { padding: 0 10px 10px; }
 .table-empty { padding: 32px 15px; color: var(--muted); text-align: center; font-size: 10px; }
 .admin-invite-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .admin-invite-form .form-field { min-width: 0; }

@@ -48,6 +48,7 @@
             <button class="rail-item" data-panel="invitations" type="button"><span>⌁</span> Invitations</button>
             <button class="rail-item" data-panel="sessions" type="button"><span>◉</span> Sessions</button>
             <button class="rail-item" data-panel="site-controls" type="button"><span>⚙</span> Site controls</button>
+            <button class="rail-item" data-panel="moderation" type="button"><span>◇</span> Moderation</button>
             <button class="rail-item" data-panel="support" type="button"><span>✦</span> Support & ideas</button>
             <button class="rail-item" data-panel="audit" type="button"><span>≡</span> Audit log</button>
             <div class="rail-spacer"></div>
@@ -91,6 +92,16 @@
                   <label class="site-control-option"><input id="control-maintenance" type="checkbox"><span><strong>Maintenance mode</strong><small>Block user sign-in and browser APIs while keeping this owner console available.</small></span></label>
                   <label class="site-control-option"><input id="control-invitations" type="checkbox"><span><strong>Allow new invitations</strong><small>When off, both the owner console and terminal commands refuse to create invitations.</small></span></label>
                 </div>
+              </div>
+            </section>
+            <section class="admin-panel" data-panel-content="moderation" hidden>
+              <div class="admin-page-heading"><div><p class="eyebrow">SAFETY ENFORCEMENT</p><h1>Moderation</h1><p>Read-only enforcement history. Raw messages, screenshots, and checked URLs are not copied into moderation records.</p></div><button id="refresh-moderation" class="secondary-button" type="button">Refresh</button></div>
+              <div class="admin-section-card"><div class="section-title"><div><h2>How checks work</h2><p>Nightjar checks destinations opened through its browser against a limited adult-site blocklist and checks outgoing chat messages for clear threats or targeted harassment. The scanner discards the checked content. A first violation is blocked with a warning; a second violation within 30 days blocks the account. HTTPS page contents and visitors’ other device screens are not scanned.</p></div></div><div id="moderation-metrics" class="usage-strip"></div></div>
+              <div class="admin-section-card table-card"><div class="section-title"><div><h2>Recent enforcement</h2><p>Only account, rule category, action, and timestamp are retained. No scanned URL or flagged message text.</p></div></div><div id="moderation-table"></div></div>
+              <div class="admin-section-card">
+                <div class="section-title"><div><h2>Read-only account activity</h2><p>Review the account’s existing saved browser history, accepted friends, and chat history. This view does not create another copy or allow edits.</p></div></div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label for="activity-account" class="field-label">Account</label><select id="activity-account" class="field-select" style="min-width:220px;max-width:100%"><option value="">Select an account</option></select><button id="load-account-activity" class="secondary-button" type="button">Review</button></div>
+                <div id="account-activity" style="margin-top:14px"><div class="table-empty">Choose an account to review its existing activity.</div></div>
               </div>
             </section>
             <section class="admin-panel" data-panel-content="support" hidden>
