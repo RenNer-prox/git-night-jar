@@ -469,7 +469,7 @@ def expire_idle_sessions(server):
 
 
 def main():
-    print("Nightjar Linux companion (manual start; loopback only)")
+    print("Nightjar Linux companion (loopback only)")
     print(f"Open the owner console at {', '.join(sorted(APP_ORIGINS))}")
     print("Pairing is authorized by the signed ticket from your authenticated Nightjar owner session; no pairing code is used.")
     print("The local terminal will ask before screen sharing and remote input.")

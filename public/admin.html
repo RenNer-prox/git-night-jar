@@ -90,7 +90,6 @@
                 <div class="site-control-list">
                   <label class="site-control-option"><input id="control-maintenance" type="checkbox"><span><strong>Maintenance mode</strong><small>Block user sign-in and browser APIs while keeping this owner console available.</small></span></label>
                   <label class="site-control-option"><input id="control-invitations" type="checkbox"><span><strong>Allow new invitations</strong><small>When off, both the owner console and terminal commands refuse to create invitations.</small></span></label>
-                  <label class="site-control-option"><input id="control-assistant" type="checkbox"><span><strong>Allow local AI assistant</strong><small>When off, assistant API requests are denied for every account, including AI ranks.</small></span></label>
                 </div>
               </div>
             </section>
@@ -103,7 +102,7 @@
               <div class="admin-section-card table-card"><div id="session-table"></div></div>
               <div class="admin-section-card desktop-card">
                 <div class="section-title"><div><h2>Linux desktop companion</h2><p>Same-PC only · owner-session pairing · local approval for sharing and input</p></div><span id="desktop-status" class="status-badge revoked">Not paired</span></div>
-                <div class="desktop-boundary"><span class="desktop-shield">◇</span><div><strong>Owner-session authorized · loopback only.</strong><p>Start the companion manually with <code>npm run companion</code>, then pair with one click while signed in to the Nightjar owner console. No pairing code is used; the owner session and CSRF protection authorize a short-lived, one-use pairing ticket. The active pairing is revalidated against that signed-in owner session every 15 seconds and ends if its session becomes invalid. Screen sharing and mouse/keyboard input still require separate approval in the companion terminal. This does not enable system RDP, change firewall rules, or accept shell commands.</p></div></div>
+                <div class="desktop-boundary"><span class="desktop-shield">◇</span><div><strong>Owner-session authorized · loopback only.</strong><p>Run <code>npm run companion:setup</code> once, then start Flux normally. The companion starts automatically with Flux. Pair with one click while signed in to the owner console. No pairing code is used; the owner session and CSRF protection authorize a short-lived, one-use pairing ticket. The active pairing is revalidated every 15 seconds and ends if the owner session becomes invalid. Screen sharing and mouse/keyboard input still require separate local approval. This does not enable system RDP, change firewall rules, or accept shell commands.</p></div></div>
                 <div class="desktop-setup-row">
                   <code class="desktop-setup-command">npm run companion:setup</code>
                   <button id="desktop-copy-setup" class="secondary-button" type="button">Copy setup command</button>
