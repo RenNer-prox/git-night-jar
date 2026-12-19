@@ -15,13 +15,14 @@
   "scripts": {
     "searcher": "electron desktop-searcher/main.js",
     "build:proxy": "tsc --project tsconfig.json",
-    "start": "node server.js",
+    "start": "node scripts/start-with-companion.mjs",
     "prestart": "npm run build:proxy",
-    "dev": "node --watch server.js",
+    "dev": "node scripts/start-with-companion.mjs --watch-server",
     "predev": "npm run build:proxy",
     "manage": "node admin-cli.js",
     "companion": "python3 desktop-companion/companion.py",
-    "test": "node --test"
+    "test": "node --test",
+    "companion:setup": "bash scripts/companion-setup.sh"
   },
   "devDependencies": {
     "typescript": "5.9.3"
