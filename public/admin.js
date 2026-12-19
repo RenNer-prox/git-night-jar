@@ -3,7 +3,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API_ORIGIN = new URL(document.querySelector('meta[name="nightjar-api-base"]')?.content || location.origin, location.href).origin;
 const API_MODE = API_ORIGIN !== location.origin;
 const API_SESSION_KEY = `nightjar.admin-api-session:${API_ORIGIN}`;
-const state = { csrf: "", apiToken: API_MODE ? localStorage.getItem(API_SESSION_KEY) ?? "" : "", summary: null, siteControls: null, tokens: [], accounts: [], ranks: [], friends: [], sessions: [], audits: [], feedback: [], twoFactor: false, toastTimer: 0 };
+const state = { csrf: "", apiToken: API_MODE ? localStorage.getItem(API_SESSION_KEY) ?? "" : "", summary: null, siteControls: null, tokens: [], accounts: [], ranks: [], friends: [], sessions: [], audits: [], moderation: [], moderationSummary: null, accountActivity: null, feedback: [], twoFactor: false, toastTimer: 0 };
 
 function esc(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -305,6 +305,46 @@ function renderAudit() {
   $("#audit-table").innerHTML = `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>TIME</th><th>ACTOR / EVENT</th><th>SUBJECT</th><th>DETAILS</th><th>SOURCE IP</th></tr></thead><tbody>${state.audits.map((item) => `<tr><td>${esc(date(item.createdAt))}</td><td><div class="table-primary">${esc(item.actor)}</div><div class="table-secondary">${esc(item.action.replaceAll(".", " "))}</div></td><td>${esc(item.subject)}</td><td><div class="table-secondary mono">${esc(JSON.stringify(item.detail))}</div></td><td class="mono">${esc(item.ipAddress)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+function renderModeration() {
+  const summary = state.moderationSummary ?? { warnings: 0, bans: 0, flaggedAccounts: 0 };
+  $("#moderation-metrics").innerHTML = [["Warnings", summary.warnings], ["Account blocks", summary.bans], ["Flagged accounts", summary.flaggedAccounts]]
+    .map(([label, value]) => `<div class="usage-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join("");
+  if (!state.moderation.length) {
+    $("#moderation-table").innerHTML = '<div class="table-empty">No moderation events have been recorded.</div>';
+    return;
+  }
+  $("#moderation-table").innerHTML = `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>TIME</th><th>ACCOUNT</th><th>RULE CATEGORY</th><th>ACTION</th></tr></thead><tbody>${state.moderation.map((item) => `<tr><td>${esc(date(item.createdAt))}</td><td><div class="table-primary">${esc(item.accountLabel)}</div><div class="table-secondary mono">${esc(item.accountId.slice(0, 8))}</div></td><td>${esc(item.category.replaceAll("_", " "))}</td><td><span class="status-badge ${item.action === "banned" ? "revoked" : "expired"}">${esc(item.action)}</span></td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function loadModeration() {
+  const result = await api("/api/admin/moderation?limit=100");
+  state.moderation = result.items;
+  state.moderationSummary = result.summary;
+  renderModeration();
+  const selector = $("#activity-account");
+  const selected = selector.value;
+  selector.innerHTML = `<option value="">Select an account</option>${state.accounts.map((item) => `<option value="${esc(item.id)}">${esc(item.label)} · ${esc(item.revokedAt ? "blocked" : "active")}</option>`).join("")}`;
+  if (state.accounts.some((item) => item.id === selected)) selector.value = selected;
+}
+
+function renderAccountActivity() {
+  const root = $("#account-activity");
+  const data = state.accountActivity;
+  if (!data) { root.innerHTML = '<div class="table-empty">Choose an account to review its existing activity.</div>'; return; }
+  const history = data.history.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>VISITED</th><th>PAGE</th><th>ADDRESS</th></tr></thead><tbody>${data.history.map((item) => `<tr><td>${esc(date(item.visitedAt))}</td><td>${esc(item.title)}</td><td class="mono">${esc(item.url)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="table-empty">No saved browsing history.</div>';
+  const messages = data.messages.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>TIME</th><th>FROM</th><th>TO</th><th>MESSAGE</th></tr></thead><tbody>${data.messages.map((item) => `<tr><td>${esc(date(item.createdAt))}</td><td>${esc(item.senderUsername || item.senderId.slice(0, 8))}</td><td>${esc(item.recipientUsername || item.recipientId.slice(0, 8))}</td><td style="white-space:pre-wrap;min-width:180px">${esc(item.body)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="table-empty">No saved chat messages.</div>';
+  const friends = data.friends.length ? data.friends.map((item) => `<span class="token-permissions"><span>${esc(item.username ? `@${item.username}` : item.label)}</span></span>`).join(" ") : '<span class="table-secondary">No accepted friends.</span>';
+  root.innerHTML = `<div class="section-title"><div><h3>${esc(data.account.username ? `@${data.account.username}` : data.account.label)} · ${esc(data.account.status)}</h3><p>Existing account data only. No moderation copy created.</p></div></div><h3>Accepted friends</h3><div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px">${friends}</div><h3>Saved browser history · latest 100</h3>${history}<h3 style="margin-top:18px">Saved chat messages · latest 100</h3>${messages}`;
+}
+
+async function loadAccountActivity() {
+  const accountId = $("#activity-account").value;
+  if (!accountId) return toast("Choose an account first.");
+  const result = await api(`/api/admin/activity?accountId=${encodeURIComponent(accountId)}`);
+  state.accountActivity = result;
+  renderAccountActivity();
+}
+
 async function loadOverview() {
   const [summary, audit] = await Promise.all([api("/api/admin/summary"), api("/api/admin/audit?limit=50")]);
   state.summary = summary;
@@ -546,6 +586,7 @@ function setPanel(name) {
   if (name === "friends") void Promise.all([loadTokens(), loadFriends()]).catch((error) => toast(error.message));
   if (name === "site-controls") void loadSiteControls().catch((error) => toast(error.message));
   if (name === "sessions") void loadSessions().catch((error) => toast(error.message));
+  if (name === "moderation") void loadModeration().catch((error) => toast(error.message));
   if (name === "support") void loadFeedback().catch((error) => toast(error.message));
   if (name === "audit") void api("/api/admin/audit?limit=100").then((result) => { state.audits = result.items; renderAudit(); }).catch((error) => toast(error.message));
 }
@@ -840,6 +881,8 @@ $("#refresh-accounts").addEventListener("click", () => void loadTokens().catch((
 $("#refresh-friends").addEventListener("click", () => void loadFriends().catch((error) => toast(error.message)));
 $("#refresh-sessions").addEventListener("click", () => void loadSessions().catch((error) => toast(error.message)));
 $("#refresh-feedback").addEventListener("click", () => void loadFeedback().catch((error) => toast(error.message)));
+$("#refresh-moderation").addEventListener("click", () => void loadModeration().catch((error) => toast(error.message)));
+$("#load-account-activity").addEventListener("click", () => void loadAccountActivity().catch((error) => toast(error.message)));
 $("#refresh-audit").addEventListener("click", () => void api("/api/admin/audit?limit=100").then((result) => { state.audits = result.items; renderAudit(); }).catch((error) => toast(error.message)));
 $("#save-site-controls").addEventListener("click", () => void saveSiteControls());
 $("#desktop-copy-setup").addEventListener("click", async () => {

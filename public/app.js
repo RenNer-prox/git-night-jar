@@ -589,6 +589,12 @@ async function navigate(address, { replace = false, tab = activeTab() } = {}) {
   try {
     const result = await api(`/api/browser/resolve?q=${encodeURIComponent(raw)}`);
     const url = result.url;
+    const moderation = await api("/api/browser/moderation-check", { method: "POST", body: { url } });
+    if (!moderation.allowed) {
+      toast(moderation.message || "Nightjar blocked this destination.");
+      setStatus("Destination blocked by Nightjar safety rules");
+      return;
+    }
     if (showYoutubeVideo(tab, url, { replace })) return;
     if (replace && tab.index >= 0) tab.stack[tab.index] = url;
     else {
@@ -1078,7 +1084,7 @@ function openSocial() {
   state.social.messages = [];
   openDialog({
     title: "Friends & chat",
-    subtitle: "Usernames are unique. Messages are only available between accepted friends.",
+    subtitle: "Messages are only available between accepted friends. Automated safety checks run before messages are sent; the owner can review saved chat history.",
     wide: true,
     content: `<div class="social-layout"><aside class="social-sidebar"><form id="social-add-form" class="social-add-form"><label for="social-username">Add by username</label><div><input id="social-username" name="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" placeholder="Username" required><button class="primary-button" type="submit">Add</button></div></form><section id="social-requests" class="social-list"></section><section id="social-friends" class="social-list"></section></aside><section id="social-conversation" class="social-chat"></section></div>`,
   });

@@ -512,6 +512,88 @@ test("claims unique immutable usernames and restricts direct messages to accepte
   assert.equal(changedUsername.data.code, "username_immutable");
 });
 
+test("checks browser destinations without retaining URLs and blocks repeat violations", async () => {
+  const invite = await issueToken({ label: "Moderation URL account" });
+  const login = await signIn(invite.token);
+  const cookie = cookieFrom(login.response, "nj_session");
+  const first = await request("/api/browser/moderation-check", {
+    method: "POST", cookie, csrf: login.data.csrf, body: { url: "https://www.pornhub.com/video/example" },
+  });
+  assert.equal(first.response.status, 200, JSON.stringify(first.data));
+  assert.equal(first.data.allowed, false);
+  assert.equal(first.data.warning, true);
+  const second = await request("/api/browser/moderation-check", {
+    method: "POST", cookie, csrf: login.data.csrf, body: { url: "https://www.pornhub.com/another" },
+  });
+  assert.equal(second.response.status, 403);
+  assert.equal(second.data.code, "moderation_banned");
+  assert.ok(app.db.prepare("SELECT revoked_at FROM accounts WHERE id = ?").get(invite.item.accountId).revoked_at);
+  const columns = app.db.prepare("PRAGMA table_info(moderation_events)").all().map(({ name }) => name);
+  assert.deepEqual(columns, ["id", "account_id", "category", "action", "created_at"]);
+  const events = await request("/api/admin/moderation?limit=100", { cookie: adminCookie });
+  assert.equal(events.response.status, 200);
+  assert.equal(events.data.items.filter((item) => item.accountId === invite.item.accountId).length, 2);
+  assert.equal(events.data.items.find((item) => item.accountId === invite.item.accountId).category, "adult_site");
+  assert.equal((await request("/api/admin/moderation", { cookie })).response.status, 401);
+});
+
+test("checks outgoing chat before storing it and keeps moderation records content-free", async () => {
+  const firstInvite = await issueToken({ label: "Moderated sender" });
+  const firstLogin = await request("/api/auth/login", { method: "POST", body: { token: firstInvite.token, username: "safe_sender" } });
+  const firstCookie = cookieFrom(firstLogin.response, "nj_session");
+  const secondInvite = await issueToken({ label: "Moderated recipient" });
+  const secondLogin = await request("/api/auth/login", { method: "POST", body: { token: secondInvite.token, username: "safe_receiver" } });
+  const secondCookie = cookieFrom(secondLogin.response, "nj_session");
+  const friendRequest = await request("/api/social/requests", {
+    method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf, body: { username: "safe_receiver" },
+  });
+  assert.equal(friendRequest.response.status, 201);
+  const accepted = await request(`/api/social/requests/${friendRequest.data.id}`, {
+    method: "POST", cookie: secondCookie, csrf: secondLogin.data.csrf,
+  });
+  assert.equal(accepted.response.status, 200);
+  const blocked = await request(`/api/social/friends/${secondInvite.item.accountId}/messages`, {
+    method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf, body: { message: "I will hurt you" },
+  });
+  assert.equal(blocked.response.status, 422);
+  assert.equal(blocked.data.code, "moderation_warning");
+  assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM direct_messages WHERE sender_id = ?").get(firstInvite.item.accountId).count, 0);
+  const event = app.db.prepare("SELECT category, action FROM moderation_events WHERE account_id = ?").get(firstInvite.item.accountId);
+  assert.equal(event.category, "threat");
+  assert.equal(event.action, "warning");
+  assert.equal((await request("/api/admin/moderation", { cookie: firstCookie })).response.status, 403);
+  const normal = await request(`/api/social/friends/${secondInvite.item.accountId}/messages`, {
+    method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf, body: { message: "Hello there!" },
+  });
+  assert.equal(normal.response.status, 201);
+  assert.equal(normal.data.body, "Hello there!");
+  const savedHistory = await request("/api/history", {
+    method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf,
+    body: { url: "https://example.org/notes", title: "Notes" },
+  });
+  assert.equal(savedHistory.response.status, 201);
+  const ownerReview = await request(`/api/admin/activity?accountId=${firstInvite.item.accountId}`, { cookie: adminCookie });
+  assert.equal(ownerReview.response.status, 200, JSON.stringify(ownerReview.data));
+  assert.equal(ownerReview.data.history[0].title, "Notes");
+  assert.equal(ownerReview.data.messages.some((item) => item.body === "Hello there!"), true);
+  assert.equal(ownerReview.data.friends[0].username, "safe_receiver");
+  assert.equal((await request(`/api/admin/activity?accountId=${firstInvite.item.accountId}`, { cookie: firstCookie })).response.status, 403);
+});
+
+test("proxy boundary blocks adult-site destinations even if the UI check is bypassed", async () => {
+  const invite = await issueToken({ label: "Proxy moderation account" });
+  const login = await signIn(invite.token);
+  const cookie = cookieFrom(login.response, "nj_session");
+  const grant = await request("/api/browser/grant", { method: "POST", cookie, csrf: login.data.csrf, body: {}, origin: baseUrl });
+  assert.equal(grant.response.status, 200);
+  const destination = `${grant.data.proxyOrigin}/${grant.data.sessionId}/https://pornhub.com/`;
+  const first = await fetch(destination);
+  assert.equal(first.status, 451);
+  const repeatedAsset = await fetch(`${grant.data.proxyOrigin}/${grant.data.sessionId}/https://pornhub.com/favicon.ico`);
+  assert.equal(repeatedAsset.status, 451);
+  assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM moderation_events WHERE account_id = ?").get(invite.item.accountId).count, 1);
+});
+
 test("blocks Rammerhead outbound connections to private and reserved addresses", async () => {
   for (const address of [
     "0.0.0.0", "10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1",

@@ -681,6 +681,20 @@ function createDatabase(path) {
       throw error;
     }
   }
+  if (!db.prepare("SELECT version FROM schema_migrations WHERE version = 12").get()) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS moderation_events (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        category TEXT NOT NULL CHECK (category IN ('adult_site', 'harassment', 'threat')),
+        action TEXT NOT NULL CHECK (action IN ('warning', 'banned')),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS moderation_events_by_account_time
+        ON moderation_events(account_id, created_at DESC);
+      INSERT INTO schema_migrations(version, applied_at) VALUES (12, CURRENT_TIMESTAMP);
+    `);
+  }
   return db;
 }
 
@@ -955,6 +969,8 @@ export async function createApp(options = {}) {
   const databasePath = resolve(options.databasePath ?? env("DATABASE_PATH", resolve(ROOT, "data/nightjar.sqlite")));
   await mkdir(dirname(databasePath), { recursive: true });
   const db = createDatabase(databasePath);
+  db.prepare("DELETE FROM moderation_events WHERE created_at < ?")
+    .run(new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString());
   const initialPassword = options.adminPassword ?? env("ADMIN_INITIAL_PASSWORD", "");
   const totpSecret = options.totpSecret ?? env("ADMIN_TOTP_SECRET", "");
   if (totpSecret) {
@@ -986,6 +1002,7 @@ export async function createApp(options = {}) {
   }
 
   const rateLimits = new Map();
+  const recentModerationChecks = new Map();
   const userLoginLimit = options.userLoginLimit ?? 12;
   const config = {
     secureCookie: options.secureCookie ?? env("NODE_ENV", "development") === "production",
@@ -1055,6 +1072,8 @@ export async function createApp(options = {}) {
   const proxySockets = new Map();
   const proxyMaintenanceTimer = setInterval(() => {
     const now = Date.now();
+    db.prepare("DELETE FROM moderation_events WHERE created_at < ?")
+      .run(new Date(now - 30 * 24 * 60 * 60_000).toISOString());
     for (const [engineSessionId, record] of rammerheadSessions) {
       const live = db.prepare("SELECT last_seen_at, expires_at FROM sessions WHERE id = ? AND principal = 'user'").get(record.userSessionId);
       if (
@@ -1251,6 +1270,58 @@ export async function createApp(options = {}) {
     audit(db, actor, "account.authorization_revoked", accountId, { reason }, ip);
   }
 
+  const adultSiteHosts = new Set([
+    "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+    "youjizz.com", "spankbang.com", "chaturbate.com", "stripchat.com",
+  ]);
+
+  function moderationCategoryForUrl(value) {
+    let parsed;
+    try { parsed = new URL(value); } catch { return null; }
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    return [...adultSiteHosts].some((host) => hostname === host || hostname.endsWith(`.${host}`))
+      ? "adult_site" : null;
+  }
+
+  function moderationCategoryForMessage(value) {
+    const message = String(value ?? "").toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ");
+    if (/\b(go kill yourself|you deserve to die|i(?:'m| am) going to (?:hurt|kill) you|i(?:'ll| will) (?:hurt|kill) you|i(?:'m| am) gonna (?:hurt|kill) you)\b/.test(message)) return "threat";
+    if (/\b(you are|you're) (?:a )?(?:worthless|pathetic|disgusting|piece of trash)\b/.test(message)) return "harassment";
+    return null;
+  }
+
+  function recordModerationViolation(accountId, category, dedupeKey = "") {
+    const now = Date.now();
+    if (dedupeKey) {
+      const previous = recentModerationChecks.get(dedupeKey);
+      if (previous && previous.expiresAt > now) return previous.result;
+    }
+    const createdAt = new Date(now).toISOString();
+    const cutoff = new Date(now - 30 * 24 * 60 * 60_000).toISOString();
+    db.prepare("DELETE FROM moderation_events WHERE created_at < ?").run(cutoff);
+    const strikes = db.prepare("SELECT COUNT(*) AS count FROM moderation_events WHERE account_id = ? AND created_at >= ?")
+      .get(accountId, cutoff).count + 1;
+    const action = strikes >= 2 ? "banned" : "warning";
+    db.prepare("INSERT INTO moderation_events(id, account_id, category, action, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(randomUUID(), accountId, category, action, createdAt);
+    if (action === "banned") {
+      const now = createdAt;
+      db.prepare("UPDATE accounts SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?").run(now, accountId);
+      db.prepare("UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ?").run(now, accountId);
+      const sessions = db.prepare("SELECT id FROM sessions WHERE account_id = ?").all(accountId);
+      db.prepare("DELETE FROM sessions WHERE account_id = ?").run(accountId);
+      for (const active of sessions) closeProxySession(active.id);
+    }
+    const result = { action, strikes };
+    if (dedupeKey) {
+      recentModerationChecks.set(dedupeKey, { result, expiresAt: now + 30_000 });
+      if (recentModerationChecks.size > 10_000) {
+        for (const [key, value] of recentModerationChecks) if (value.expiresAt <= now) recentModerationChecks.delete(key);
+      }
+    }
+    return result;
+  }
+
   function closeProxySession(sessionId) {
     const sockets = proxySockets.get(sessionId);
     if (sockets) {
@@ -1283,7 +1354,7 @@ export async function createApp(options = {}) {
     const engineSessionId = rammerheadSessionId(req, requestUrl);
     const record = engineSessionId && rammerheadSessions.get(engineSessionId);
     if (!record || record.expiresAt <= Date.now()) return null;
-    const session = db.prepare(`SELECT s.id, s.last_seen_at, s.expires_at, a.revoked_at, a.permissions_json,
+    const session = db.prepare(`SELECT s.id, s.account_id, s.last_seen_at, s.expires_at, a.revoked_at, a.permissions_json,
       t.revoked_at AS token_revoked_at
       FROM sessions s JOIN accounts a ON a.id = s.account_id JOIN tokens t ON t.id = s.token_id
       WHERE s.id = ? AND s.principal = 'user'`).get(record.userSessionId);
@@ -1296,7 +1367,7 @@ export async function createApp(options = {}) {
       !safeJson(session.permissions_json, []).includes("browse") ||
       getSiteControls().maintenanceMode
     ) return null;
-    return { engineSessionId, userSessionId: record.userSessionId };
+    return { engineSessionId, userSessionId: record.userSessionId, accountId: session.account_id };
   }
 
   function allowedRammerheadDestination(requestUrl) {
@@ -1552,6 +1623,14 @@ export async function createApp(options = {}) {
         const body = await readBody(req);
         const message = typeof body.message === "string" ? body.message.trim() : "";
         if (!message || message.length > 2000) throw new HttpError(400, "Messages must be between 1 and 2,000 characters.", "invalid_message");
+        const moderationCategory = moderationCategoryForMessage(message);
+        if (moderationCategory) {
+          const result = recordModerationViolation(accountId, moderationCategory);
+          if (result.action === "banned") {
+            throw new HttpError(403, "This account has been blocked after a repeated Nightjar safety violation.", "moderation_banned");
+          }
+          throw new HttpError(422, "Nightjar blocked that message and issued a safety warning. Another violation within 30 days will block the account.", "moderation_warning");
+        }
         const id = randomUUID();
         const createdAt = new Date().toISOString();
         db.prepare("INSERT INTO direct_messages(id, sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -1720,6 +1799,27 @@ export async function createApp(options = {}) {
       const response = { authenticated: true, csrf: session.csrf };
       if (body.apiMode === true) response.sessionToken = session.raw;
       sendJson(res, 200, response, body.apiMode === true ? {} : { "Set-Cookie": cookieHeader(session.raw, config.secureCookie, false, ADMIN_SESSION_COOKIE) });
+      return;
+    }
+
+    if (method === "POST" && path === "/api/browser/moderation-check") {
+      const user = requirePrincipal(session, "user");
+      requirePermission(user, "browse");
+      requireCsrf(req, user);
+      const body = await readBody(req);
+      if (!isSafeWebUrl(body.url)) throw new HttpError(400, "Enter a valid HTTP(S) address.", "invalid_url");
+      const category = moderationCategoryForUrl(body.url);
+      if (!category) {
+        sendJson(res, 200, { allowed: true });
+        return;
+      }
+      const result = recordModerationViolation(user.account_id, category);
+      if (result.action === "banned") {
+        sendJson(res, 403, { error: "This account has been blocked after a repeated Nightjar safety violation.", code: "moderation_banned" });
+        return;
+      }
+      sendJson(res, 200, { allowed: false, warning: true, strikes: result.strikes,
+        message: "Nightjar blocked this site. This is your first safety warning; another violation within 30 days will block the account." });
       return;
     }
 
@@ -1947,6 +2047,49 @@ export async function createApp(options = {}) {
       closeProxySession(user.id);
       audit(db, user.account.label, "session.ended", user.account_id, {}, ip);
       sendJson(res, 200, { ok: true }, user.authMode === "cookie" ? { "Set-Cookie": cookieHeader("", config.secureCookie, true) } : {});
+      return;
+    }
+
+    if (method === "GET" && path === "/api/admin/activity") {
+      requireOwner(session);
+      const accountId = url.searchParams.get("accountId") ?? "";
+      if (!/^[0-9a-f-]{36}$/i.test(accountId)) throw new HttpError(400, "Choose an account to review.", "invalid_account");
+      const account = db.prepare("SELECT id, label, username, revoked_at FROM accounts WHERE id = ?").get(accountId);
+      if (!account) throw new HttpError(404, "Account not found.", "not_found");
+      const history = db.prepare(`SELECT id, url, title, visited_at AS visitedAt FROM history
+        WHERE account_id = ? ORDER BY visited_at DESC LIMIT 100`).all(accountId);
+      const messages = db.prepare(`SELECT m.id, m.body, m.created_at AS createdAt,
+        m.sender_id AS senderId, m.recipient_id AS recipientId,
+        sender.username AS senderUsername, recipient.username AS recipientUsername
+        FROM direct_messages m
+        JOIN accounts sender ON sender.id = m.sender_id
+        JOIN accounts recipient ON recipient.id = m.recipient_id
+        WHERE m.sender_id = ? OR m.recipient_id = ?
+        ORDER BY m.created_at DESC LIMIT 100`).all(accountId, accountId);
+      const friends = db.prepare(`SELECT other.id, other.username, other.label
+        FROM friend_requests f
+        JOIN accounts other ON other.id = CASE WHEN f.requester_id = ? THEN f.recipient_id ELSE f.requester_id END
+        WHERE f.status = 'accepted' AND (f.requester_id = ? OR f.recipient_id = ?)
+        ORDER BY other.username COLLATE NOCASE`).all(accountId, accountId, accountId);
+      sendJson(res, 200, { account: { ...account, status: account.revoked_at ? "blocked" : "active" }, history, messages, friends });
+      return;
+    }
+
+    if (method === "GET" && path === "/api/admin/moderation") {
+      requireOwner(session);
+      db.prepare("DELETE FROM moderation_events WHERE created_at < ?")
+        .run(new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString());
+      const limit = pageLimit(url);
+      const items = db.prepare(`SELECT m.id, m.account_id AS accountId, a.label AS accountLabel,
+        a.username, m.category, m.action, m.created_at AS createdAt
+        FROM moderation_events m JOIN accounts a ON a.id = m.account_id
+        ORDER BY m.created_at DESC LIMIT ?`).all(limit);
+      const summary = {
+        warnings: db.prepare("SELECT COUNT(*) AS count FROM moderation_events WHERE action = 'warning'").get().count,
+        bans: db.prepare("SELECT COUNT(*) AS count FROM moderation_events WHERE action = 'banned'").get().count,
+        flaggedAccounts: db.prepare("SELECT COUNT(DISTINCT account_id) AS count FROM moderation_events").get().count,
+      };
+      sendJson(res, 200, { summary, items });
       return;
     }
 
@@ -2532,6 +2675,17 @@ export async function createApp(options = {}) {
       const authorized = authorizedRammerheadSession(req, url);
       if (!authorized || !allowedRammerheadDestination(url)) {
         throw new HttpError(403, "This Rammerhead request is not authorized.", "proxy_request_rejected");
+      }
+      const destinationUrl = parseProxyUrl(url.href)?.destUrl;
+      const moderationCategory = destinationUrl && moderationCategoryForUrl(destinationUrl);
+      if (moderationCategory) {
+        const host = new URL(destinationUrl).hostname.toLowerCase();
+        const result = recordModerationViolation(authorized.accountId, moderationCategory, `${authorized.accountId}:${host}`);
+        res.statusCode = result.action === "banned" ? 403 : 451;
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.end(result.action === "banned" ? "Nightjar account blocked after a repeated safety violation." : "This destination is blocked by Nightjar safety rules.");
+        return;
       }
       const pending = rammerhead._onRequest(req, res, rammerhead.server1Info);
       if (pending?.catch) pending.catch((error) => {
