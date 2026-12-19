@@ -1072,6 +1072,8 @@ export async function createApp(options = {}) {
   const proxySockets = new Map();
   const proxyMaintenanceTimer = setInterval(() => {
     const now = Date.now();
+    db.prepare("DELETE FROM moderation_events WHERE created_at < ?")
+      .run(new Date(now - 30 * 24 * 60 * 60_000).toISOString());
     for (const [engineSessionId, record] of rammerheadSessions) {
       const live = db.prepare("SELECT last_seen_at, expires_at FROM sessions WHERE id = ? AND principal = 'user'").get(record.userSessionId);
       if (
