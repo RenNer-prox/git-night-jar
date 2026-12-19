@@ -1,6 +1,7 @@
 import re, json, collections
 
-src = open('/run/media/sol/yes1/git-night-jar/server.js').read()
+from pathlib import Path
+src = (Path(__file__).resolve().parent / "server.js").read_text(encoding="utf-8")
 
 api_routes = []
 for m in re.finditer(r'if \(method === "(GET|POST|PUT|PATCH|DELETE)" && path === "([^"]+)"\)', src):
