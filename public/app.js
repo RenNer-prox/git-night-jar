@@ -48,6 +48,10 @@ const defaults = {
   homepage: "home",
   searchProvider: "duckduckgo",
   customCursor: true,
+  cursorStyle: "ring",
+  cursorSize: 20,
+  cursorColor: "accent",
+  cursorTrail: false,
   customTitle: "",
   customIcon: "",
   toolbarOrder: ["bookmarks-open", "history-open", "downloads-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"],
@@ -240,6 +244,11 @@ function applySettings() {
   const custom = state.settings.customCursor && !reducedMotion.matches && !coarsePointer.matches;
   document.body.dataset.customCursor = custom ? "true" : "false";
   document.body.dataset.nativeCursor = custom ? "false" : "true";
+  document.body.dataset.cursorStyle = state.settings.cursorStyle || "ring";
+  document.body.dataset.cursorTrail = state.settings.cursorTrail ? "true" : "false";
+  const cursorColors = { accent: "var(--accent)", white: "#ffffff", black: "#111111" };
+  document.documentElement.style.setProperty("--cursor-color", cursorColors[state.settings.cursorColor] || cursorColors.accent);
+  document.documentElement.style.setProperty("--cursor-size", `${Math.max(12, Math.min(36, Number(state.settings.cursorSize) || 20))}px`);
   $("#page-frame").referrerPolicy = state.settings.privacy.suppressReferrer ? "no-referrer" : "strict-origin-when-cross-origin";
   const toolbar = $("#toolbar-tools");
   const toolbarOrder = canCustomize && Array.isArray(state.settings.toolbarOrder)
@@ -1283,7 +1292,7 @@ function settingsMarkup(settings) {
     <label class="form-field"><span class="field-label">Homepage</span><select class="field-select" name="homepageType"><option value="home">Nightjar start page</option><option value="blank">Blank page</option><option value="custom">Custom address</option></select></label>
     <label class="form-field wide-field custom-home-field" ${homepageValue !== "custom" ? "hidden" : ""}><span class="field-label">Custom homepage address</span><input class="field-input" name="homepage" type="url" placeholder="https://example.com" value="${escapeHtml(customHomepage)}"></label>
     <div class="form-field wide-field"><span class="field-label">Accent color</span><div class="accent-presets" role="group" aria-label="Accent color presets">${[["#ff7048", "Coral"], ["#a78bfa", "Violet"], ["#52c7a5", "Jade"], ["#6ba8ff", "Blue"], ["#f08ab5", "Rose"]].map(([color, name]) => `<button type="button" class="accent-swatch${settings.accent.toLowerCase() === color ? " selected" : ""}" style="--swatch:${color}" data-accent="${color}" aria-label="${name} accent" aria-pressed="${settings.accent.toLowerCase() === color}"></button>`).join("")}<span class="accent-custom-label">Custom</span><div class="color-field"><input name="accentPicker" type="color" value="${escapeHtml(settings.accent)}" aria-label="Custom accent color"><input class="field-input" name="accent" value="${escapeHtml(settings.accent)}" maxlength="7" aria-label="Accent hex color"></div></div></div>
-    <div class="form-field wide-field"><div class="toggle-field"><span class="toggle-copy">Custom cursor<small>Animated states for browsing, links, text and drag actions.</small></span><label class="switch"><input type="checkbox" name="customCursor"><span></span></label></div></div>
+    <section class="form-field wide-field cursor-settings-card"><div class="toggle-field"><span class="toggle-copy">Custom cursor<small>Replace the system pointer with a responsive Nightjar cursor.</small></span><label class="switch"><input type="checkbox" name="customCursor"><span></span></label></div><div class="cursor-settings-options"><label class="form-field"><span class="field-label">Shape</span><select class="field-select" name="cursorStyle"><option value="ring">Ring</option><option value="dot">Dot</option><option value="crosshair">Crosshair</option></select></label><label class="form-field"><span class="field-label">Color</span><select class="field-select" name="cursorColor"><option value="accent">Match accent</option><option value="white">White</option><option value="black">Black</option></select></label><label class="form-field cursor-size-field"><span class="field-label">Size <output id="cursor-size-value">20 px</output></span><input class="cursor-size-range" type="range" name="cursorSize" min="12" max="36" step="1" value="20"></label><div class="toggle-field cursor-trail-toggle"><span class="toggle-copy">Smooth follow<small>Give the cursor a little movement easing.</small></span><label class="switch"><input type="checkbox" name="cursorTrail"><span></span></label></div></div><div class="cursor-preview" aria-label="Cursor preview"><span id="cursor-preview-shape"></span><small>PREVIEW</small></div></section>
     <div class="form-field wide-field privacy-grid">
       <div class="toggle-field"><span class="toggle-copy">Suppress page referrers<small>Ask the embedded page not to send the previous address to sites.</small></span><label class="switch"><input type="checkbox" name="suppressReferrer"><span></span></label></div>
       <div class="toggle-field"><span class="toggle-copy">Clear local tabs and history on sign-out<small>History is removed from this account; local tab addresses are cleared.</small></span><label class="switch"><input type="checkbox" name="clearOnExit"><span></span></label></div>
@@ -1307,6 +1316,10 @@ function openSettings() {
   form.elements.accent.value = state.settings.accent;
   form.elements.accentPicker.value = state.settings.accent;
   form.elements.customCursor.checked = state.settings.customCursor;
+  form.elements.cursorStyle.value = state.settings.cursorStyle || "ring";
+  form.elements.cursorColor.value = state.settings.cursorColor || "accent";
+  form.elements.cursorSize.value = String(state.settings.cursorSize || 20);
+  form.elements.cursorTrail.checked = Boolean(state.settings.cursorTrail);
   form.elements.suppressReferrer.checked = state.settings.privacy.suppressReferrer;
   form.elements.clearOnExit.checked = state.settings.privacy.clearOnExit;
   const features = state.account.features;
@@ -1337,6 +1350,15 @@ function openSettings() {
       swatch.setAttribute("aria-pressed", String(selected));
     });
   }));
+  const updateCursorPreview = () => {
+    const preview = $("#cursor-preview-shape");
+    preview.dataset.style = form.elements.cursorStyle.value;
+    preview.dataset.color = form.elements.cursorColor.value;
+    preview.style.setProperty("--preview-size", `${form.elements.cursorSize.value}px`);
+    $("#cursor-size-value").textContent = `${form.elements.cursorSize.value} px`;
+  };
+  [form.elements.cursorStyle, form.elements.cursorColor, form.elements.cursorSize].forEach((control) => control.addEventListener("input", updateCursorPreview));
+  updateCursorPreview();
   $("#cancel-settings").addEventListener("click", closeDialog);
   $("#save-settings").addEventListener("click", async () => {
     const homepage = form.elements.homepageType.value === "custom" ? form.elements.homepage.value.trim() : form.elements.homepageType.value;
@@ -1347,6 +1369,10 @@ function openSettings() {
       searchProvider: form.elements.searchProvider.value,
       accent: form.elements.accent.value,
       customCursor: form.elements.customCursor.checked,
+      cursorStyle: form.elements.cursorStyle.value,
+      cursorSize: Number(form.elements.cursorSize.value),
+      cursorColor: form.elements.cursorColor.value,
+      cursorTrail: form.elements.cursorTrail.checked,
       customTitle: form.elements.customTitle.value.trim(),
       customIcon: form.elements.customIcon.value.trim(),
       toolbarOrder: state.settings.toolbarOrder,
@@ -1803,9 +1829,13 @@ function setupCursor() {
     cursor.style.top = `${event.clientY}px`;
     const target = event.target;
     document.body.dataset.nativeCursor = (target instanceof Element && target.closest("input,textarea,[contenteditable=true]")) ? "true" : "false";
-    cursor.classList.toggle("pointer", target instanceof Element && Boolean(target.closest("button,a,[role=button],select")));
+    cursor.classList.toggle("pointer", target instanceof Element && Boolean(target.closest("button,a,[role=button],select,summary,label")));
     cursor.classList.toggle("text", target instanceof Element && Boolean(target.closest("input,textarea,[contenteditable=true]")));
   });
+  document.addEventListener("pointerleave", () => { document.body.dataset.nativeCursor = "true"; cursor.classList.remove("pointer", "text", "dragging"); });
+  document.addEventListener("pointerenter", () => { if (state.settings.customCursor && !reducedMotion.matches && !coarsePointer.matches) document.body.dataset.nativeCursor = "false"; });
+  window.addEventListener("blur", () => { document.body.dataset.nativeCursor = "true"; cursor.classList.remove("pointer", "text", "dragging"); });
+  window.addEventListener("focus", () => { if (state.settings.customCursor && !reducedMotion.matches && !coarsePointer.matches) document.body.dataset.nativeCursor = "false"; });
   document.addEventListener("pointerdown", () => cursor.classList.add("dragging"));
   document.addEventListener("pointerup", () => cursor.classList.remove("dragging"));
   document.addEventListener("dragstart", () => cursor.classList.add("dragging"));

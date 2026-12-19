@@ -46,6 +46,10 @@ const DEFAULT_SETTINGS = {
   homepage: "home",
   searchProvider: "duckduckgo",
   customCursor: true,
+  cursorStyle: "ring",
+  cursorSize: 20,
+  cursorColor: "accent",
+  cursorTrail: false,
   customTitle: "",
   customIcon: "",
   toolbarOrder: CUSTOMIZABLE_TOOLBAR_ITEMS,
@@ -239,9 +243,12 @@ function normalizeSettings(input = {}, current = DEFAULT_SETTINGS) {
   if (typeof settings.homepage !== "string" || settings.homepage.length > 2048) throw new HttpError(400, "Homepage must be at most 2,048 characters.");
   if (!["home", "blank"].includes(settings.homepage) && !isSafeWebUrl(settings.homepage)) throw new HttpError(400, "Homepage must be the new-tab page, blank, or an HTTP(S) URL.");
   if (!Object.hasOwn(SEARCH_PROVIDERS, settings.searchProvider)) throw new HttpError(400, "Choose a supported search provider.");
-  if (typeof settings.customCursor !== "boolean" || typeof settings.privacy.suppressReferrer !== "boolean" || typeof settings.privacy.clearOnExit !== "boolean") {
+  if (typeof settings.customCursor !== "boolean" || typeof settings.cursorTrail !== "boolean" || typeof settings.privacy.suppressReferrer !== "boolean" || typeof settings.privacy.clearOnExit !== "boolean") {
     throw new HttpError(400, "Settings contain an invalid toggle.");
   }
+  if (!["ring", "dot", "crosshair"].includes(settings.cursorStyle)) throw new HttpError(400, "Choose a supported cursor style.");
+  if (!Number.isInteger(settings.cursorSize) || settings.cursorSize < 12 || settings.cursorSize > 36) throw new HttpError(400, "Cursor size must be between 12 and 36.");
+  if (!["accent", "white", "black"].includes(settings.cursorColor)) throw new HttpError(400, "Choose a supported cursor color.");
   if (typeof settings.customTitle !== "string" || settings.customTitle.length > 60 || /[\u0000-\u001f]/.test(settings.customTitle)) {
     throw new HttpError(400, "Custom title must be at most 60 characters.");
   }
