@@ -33,7 +33,7 @@ const svg = (name, size = 16) => `<svg viewBox="0 0 24 24" width="${size}" heigh
 const icons = {
   "#back": "back", "#forward": "forward", "#reload": "reload", "#home": "home", "#bookmark-current": "bookmark",
   "#new-tab": "plus", "#signout": "external", "#bookmarks-open": "bookmarkList", "#history-open": "history",
-  "#downloads-open": "download", "#assistant-open": "search", "#games-open": "games", "#open-regular": "external", "#settings-open": "settings", "#help-open": "help", ".admin-link": "settings", "#toggle-token": "eye",
+  "#downloads-open": "download", "#games-open": "games", "#open-regular": "external", "#settings-open": "settings", "#help-open": "help", ".admin-link": "settings", "#toggle-token": "eye",
   ".shield-icon": "shield", "#address-security": "lock", ".search-glyph": "search",
 };
 for (const [selector, name] of Object.entries(icons)) {
@@ -50,7 +50,7 @@ const defaults = {
   customCursor: true,
   customTitle: "",
   customIcon: "",
-  toolbarOrder: ["bookmarks-open", "history-open", "downloads-open", "assistant-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"],
+  toolbarOrder: ["bookmarks-open", "history-open", "downloads-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"],
   privacy: { suppressReferrer: true, clearOnExit: false },
 };
 const state = {
@@ -63,9 +63,6 @@ const state = {
   bookmarks: [],
   projectAreas: [],
   capabilities: null,
-  assistantConversation: [],
-  assistantBusy: false,
-  assistantAbort: null,
   heartbeatTimer: null,
   pageTimer: null,
   toastTimer: null,
@@ -792,14 +789,11 @@ toolbarTools.addEventListener("dragend", () => { draggedToolbarItem = ""; });
 async function heartbeat() {
   try {
     const result = await api("/api/session");
-    const hadAssistant = state.account?.permissions.includes("assistant") && state.account?.features.includes("assistant");
     state.account = result.account;
     state.settings = { ...defaults, ...result.account.settings, privacy: { ...defaults.privacy, ...(result.account.settings?.privacy ?? {}) } };
     state.csrf = result.csrf;
     applySettings();
     applyAccountFeatures();
-    const hasAssistant = state.account.permissions.includes("assistant") && state.account.features.includes("assistant");
-    if (hadAssistant !== hasAssistant) void refreshCapabilities();
     $("#connection-state").textContent = "Connected";
   } catch {
     $("#connection-state").textContent = "Reconnecting";
@@ -947,11 +941,6 @@ async function deleteProjectArea(id) {
 async function refreshCapabilities() {
   try {
     state.capabilities = await api("/api/capabilities");
-    const hasPermission = state.account?.permissions.includes("assistant") && state.account?.features.includes("assistant");
-    $("#assistant-open").hidden = !hasPermission;
-    $("#assistant-open").title = state.capabilities.ai.allowed && state.capabilities.ai.modelInstalled
-      ? `Local AI · ${state.capabilities.ai.model}`
-      : `Local AI · ${state.capabilities.ai.reason}`;
   } catch (error) {
     toast(error.message);
   }
@@ -971,8 +960,6 @@ function openDialog({ title, subtitle = "", content = "", footer = "", wide = fa
 
 function closeDialog() {
   const root = $("#overlay-root");
-  state.assistantAbort?.abort();
-  state.assistantAbort = null;
   clearInterval(state.gameTimer);
   state.gameTimer = 0;
   clearInterval(state.social.refreshTimer);
@@ -1275,139 +1262,6 @@ function openDownloads() {
   });
 }
 
-function renderAssistantMessages() {
-  const container = $("#assistant-messages");
-  if (!container) return;
-  if (!state.assistantConversation.length) {
-    container.innerHTML = `<div class="assistant-welcome"><div><span class="empty-icon">${svg("search", 16)}</span><strong>Think aloud, locally.</strong><p>This assistant runs through Ollama on this machine. It cannot read your tabs, files, credentials or control your desktop.</p></div></div>`;
-    return;
-  }
-  container.innerHTML = state.assistantConversation.map((message) =>
-    `<div class="chat-message ${message.role}">${escapeHtml(message.content)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
-}
-
-function openAssistant() {
-  if (!state.account.permissions.includes("assistant") || !state.account.features.includes("assistant")) {
-    return toast("The local assistant is not enabled for this account.");
-  }
-  const ai = state.capabilities?.ai;
-  const ready = Boolean(ai?.reachable && ai?.modelInstalled);
-  const status = ready
-    ? `Local model ready · ${ai.model}${ai.startedByApp ? " · service started by Nightjar" : " · existing local service"}`
-    : `Waiting for local model · ${ai?.model ?? "qwen3:4b"}`;
-  openDialog({
-    title: "Local assistant",
-    subtitle: "Your conversation stays on this machine.",
-    wide: true,
-    content: `<div class="assistant-dialog"><div class="assistant-status"><span class="status-dot" style="background:${ready ? "var(--green)" : "var(--accent)"}"></span><span>${escapeHtml(status)}</span>${ready ? "" : '<button id="ai-check" class="text-button" type="button">Check again</button>'}</div><div id="assistant-messages" class="assistant-messages"></div><p id="assistant-error" class="assistant-error" hidden></p><form id="assistant-form" class="assistant-composer"><textarea name="prompt" rows="1" maxlength="8000" aria-label="Message local assistant" placeholder="${ready ? "Ask a question…" : "Ollama is starting or the model is not installed…"}" ${ready ? "" : "disabled"}></textarea><button class="assistant-send" type="submit" aria-label="Send message" title="Send message" ${ready ? "" : "disabled"}>↑</button></form><div class="assistant-model-note">${escapeHtml(ai?.reason || "Requests go only to Ollama at 127.0.0.1:11434. No web search or tool access.")}</div></div>`,
-    footer: `<span class="muted" style="font-size:9px">Conversation is not saved.</span><div class="dialog-footer-right"><button id="clear-assistant" class="secondary-button" type="button">Clear conversation</button><button class="secondary-button" data-close-dialog type="button">Close</button></div>`,
-  });
-  renderAssistantMessages();
-  $("#ai-check")?.addEventListener("click", async () => {
-    await refreshCapabilities();
-    openAssistant();
-  });
-  $("[data-close-dialog]").addEventListener("click", closeDialog);
-  $("#clear-assistant").addEventListener("click", () => {
-    state.assistantConversation = [];
-    renderAssistantMessages();
-  });
-  $("#assistant-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (state.assistantBusy) return;
-    const prompt = event.currentTarget.elements.prompt.value.trim();
-    if (!prompt) return;
-    event.currentTarget.elements.prompt.value = "";
-    void sendAssistantMessage(prompt);
-  });
-  $(".assistant-send", $("#assistant-form")).addEventListener("click", (event) => {
-    if (!state.assistantBusy) return;
-    event.preventDefault();
-    state.assistantAbort?.abort();
-  });
-  $("textarea", $("#assistant-form")).focus();
-}
-
-async function sendAssistantMessage(prompt) {
-  const errorNode = $("#assistant-error");
-  const form = $("#assistant-form");
-  if (!form) return;
-  errorNode.hidden = true;
-  state.assistantBusy = true;
-  form.elements.prompt.disabled = true;
-  const sendButton = $(".assistant-send", form);
-  sendButton.textContent = "■";
-  sendButton.setAttribute("aria-label", "Stop response");
-  sendButton.title = "Stop response";
-  const abort = new AbortController();
-  state.assistantAbort = abort;
-  const context = state.assistantConversation.slice(-18);
-  state.assistantConversation.push({ role: "user", content: prompt });
-  const answer = { role: "assistant", content: "" };
-  state.assistantConversation.push(answer);
-  renderAssistantMessages();
-  try {
-    const headers = { "Content-Type": "application/json", Accept: "text/event-stream", "X-NJ-CSRF": state.csrf };
-    if (API_MODE && state.apiToken) headers.Authorization = `Bearer ${state.apiToken}`;
-    const response = await fetch(new URL("/api/ai/chat", API_ORIGIN), {
-      method: "POST",
-      credentials: API_MODE ? "omit" : "same-origin",
-      cache: "no-store",
-      signal: abort.signal,
-      headers,
-      body: JSON.stringify({ messages: [...context, { role: "user", content: prompt }] }),
-    });
-    if (!response.ok || !response.body) {
-      const failure = await response.json().catch(() => ({}));
-      throw new Error(failure.error ?? "Local assistant request failed.");
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let complete = false;
-    while (!complete) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-      for (const eventText of events) {
-        const data = eventText.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
-        if (!data) continue;
-        const eventData = JSON.parse(data);
-        if (eventData.error) throw new Error(eventData.error);
-        if (eventData.text) {
-          answer.content += eventData.text;
-          renderAssistantMessages();
-        }
-        if (eventData.done) complete = true;
-      }
-      if (done) complete = true;
-    }
-    if (!answer.content) answer.content = "The local model returned an empty response.";
-  } catch (failure) {
-    state.assistantConversation.pop();
-    state.assistantConversation.pop();
-    if (!abort.signal.aborted && errorNode.isConnected) {
-      errorNode.textContent = failure.message;
-      errorNode.hidden = false;
-    } else if (!abort.signal.aborted) {
-      toast(failure.message);
-    }
-  } finally {
-    state.assistantBusy = false;
-    if (state.assistantAbort === abort) state.assistantAbort = null;
-    if (form.isConnected) {
-      form.elements.prompt.disabled = false;
-      sendButton.textContent = "↑";
-      sendButton.setAttribute("aria-label", "Send message");
-      sendButton.title = "Send message";
-      form.elements.prompt.focus();
-    }
-    renderAssistantMessages();
-  }
-}
-
 function settingsMarkup(settings) {
   const homepageValue = settings.homepage === "home" || settings.homepage === "blank" ? settings.homepage : "custom";
   const customHomepage = homepageValue === "custom" ? settings.homepage : "";
@@ -1451,7 +1305,7 @@ function openSettings() {
   form.elements.clearOnExit.checked = state.settings.privacy.clearOnExit;
   const features = state.account.features;
   const permissions = state.account.permissions;
-  $("#feature-pills").innerHTML = ["browse", "bookmarks", "history", "settings", "assistant"].map((feature) => {
+  $("#feature-pills").innerHTML = ["browse", "bookmarks", "history", "settings"].map((feature) => {
     const allowed = permissions.includes(feature) && (feature === "browse" || features.includes(feature));
     return `<span class="feature-pill${allowed ? "" : " disabled"}">${allowed ? "Enabled" : "Disabled"} · ${escapeHtml(feature)}</span>`;
   }).join("");
@@ -1519,11 +1373,10 @@ function openHelp() {
     ["Back / forward", "Alt + ← / →"],
   ];
   const content = `<div class="help-layout">
-    <section class="help-card"><span class="help-card-kicker">QUICK START</span><h3>Your workspace, at a glance</h3><p>Type a web address or search in the top bar. Use <strong>+</strong> to open a tab, the bookmark icon to save a page, and the toolbar to find your history, local assistant, and settings.</p><p>Right-click the workspace or a tab for handy actions. Your tabs are saved in this browser on this device; bookmarks, history, and preferences are linked to your account.</p></section>
+    <section class="help-card"><span class="help-card-kicker">QUICK START</span><h3>Your workspace, at a glance</h3><p>Type a web address or search in the top bar. Use <strong>+</strong> to open a tab, the bookmark icon to save a page, and the toolbar to find your history and settings.</p><p>Right-click the workspace or a tab for handy actions. Your tabs are saved in this browser on this device; bookmarks, history, and preferences are linked to your account.</p></section>
     <section class="help-card"><span class="help-card-kicker">MAKE IT YOURS</span><h3>Appearance and comfort</h3><p>Choose <strong>dark</strong>, <strong>light</strong>, or <strong>system</strong> appearance from the moon/sun button or Settings. Set an accent color, interface density, homepage, and search provider in Settings.</p><p>The animated cursor automatically gives way to your native cursor for reduced-motion preferences, touch input, and text entry.</p></section>
     <section class="help-card help-shortcuts"><span class="help-card-kicker">KEYBOARD SHORTCUTS</span><h3>Move around faster</h3><div class="help-shortcut-list">${shortcuts.map(([label, keys]) => `<div class="help-shortcut"><span>${escapeHtml(label)}</span><kbd>${escapeHtml(keys)}</kbd></div>`).join("")}</div></section>
     <section class="help-card"><span class="help-card-kicker">PRIVACY & LIMITS</span><h3>What this browser can do</h3><p>Websites open through Nightjar's separate-origin Rammerhead browsing engine. Destinations are limited to public HTTP(S) sites on ports 80 and 443. Some sites may still be incompatible; use <strong>Open in a regular tab</strong> when needed.</p><p>Downloads belong to the host browser. This web app does not control your device or regular browser. Desktop sharing or input requires a separately installed companion and local approval; an owner password alone cannot activate it.</p></section>
-    <section class="help-card"><span class="help-card-kicker">LOCAL AI</span><h3>Ask the on-device assistant</h3><p>The assistant uses your local Ollama model and can be opened from the toolbar. Its chat is not saved, and it cannot read your open pages, files, or credentials. If unavailable, check Ollama and the model status in Settings or ask the workspace owner.</p></section>
     <section class="help-card"><span class="help-card-kicker">GAMES</span><h3>Pick a game and play</h3><p>Open Games to browse the live catalog. Selected games are fetched directly and run in an isolated player without Rammerhead. Quick Math is also available; its best score stays in this browser profile.</p></section>
     <section class="help-card help-contact"><span class="help-card-kicker">SUPPORT & IDEAS</span><h3>Help us make Nightjar better</h3><p>Send a private support request or feature suggestion to the owner. It is stored in this workspace for owner review and is not sent to an external service.</p>${canSendFeedback ? '<div class="fallback-actions"><button id="help-support" class="secondary-button" type="button">Contact support</button><button id="help-suggest" class="primary-button" type="button">Share an idea</button></div>' : '<p class="muted">Support requests are not enabled for this account. Ask the owner for access.</p>'}</section>
     <section class="help-card"><span class="help-card-kicker">INVITATION PRIVACY</span><h3>One-time sign-in</h3><p>An invitation is redeemed once. After that, the browser uses a server-validated, HttpOnly cookie session, so refreshing does not need the invitation again. A token remains a bearer credential until first redemption—keep it private and share it only with its intended person.</p></section>
@@ -1930,8 +1783,6 @@ async function signOut(callServer = true) {
   $("#admin-link").hidden = true;
   applySettings();
   renderProjectAreas();
-  state.assistantConversation = [];
-  state.assistantBusy = false;
   sessionStorage.removeItem("nightjar.csrf");
   signIn();
 }
@@ -2010,7 +1861,6 @@ $("#bookmark-current").addEventListener("click", () => void toggleBookmark());
 $("#bookmarks-open").addEventListener("click", () => void openBookmarks());
 $("#history-open").addEventListener("click", () => void openHistory());
 $("#downloads-open").addEventListener("click", openDownloads);
-$("#assistant-open").addEventListener("click", openAssistant);
 $("#settings-open").addEventListener("click", openSettings);
 $("#theme-toggle").addEventListener("click", () => void cycleTheme());
 $("#help-open").addEventListener("click", openHelp);
