@@ -7,9 +7,7 @@ import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual, createHash, createHmac } from "node:crypto";
 import { promisify } from "node:util";
-import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
-import { delimiter } from "node:path";
 import { constants as fsConstants } from "node:fs";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -27,22 +25,18 @@ const ADMIN_SESSION_COOKIE = "nj_admin";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const SESSION_IDLE_MS = SESSION_MAX_AGE_MS;
-const PERMISSIONS = ["browse", "bookmarks", "history", "settings", "assistant", "games", "support"];
-const FEATURES = ["bookmarks", "history", "settings", "assistant", "games", "support"];
-const BASIC_AI_REQUEST_LIMIT = 20;
-const LIMITED_AI_RANKS = new Set(["basic", "basic-plus"]);
-const CUSTOMIZABLE_TOOLBAR_ITEMS = ["bookmarks-open", "history-open", "downloads-open", "assistant-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"];
+const PERMISSIONS = ["browse", "bookmarks", "history", "settings", "games", "support"];
+const FEATURES = ["bookmarks", "history", "settings", "games", "support"];
+const CUSTOMIZABLE_TOOLBAR_ITEMS = ["bookmarks-open", "history-open", "downloads-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"];
 const DEFAULT_SITE_CONTROLS = {
   maintenanceMode: false,
   invitationsEnabled: true,
-  assistantEnabled: true,
 };
 const DEFAULT_RANKS = [
-  { id: "basic", label: "Basic", permissions: ["browse", "assistant", "games"], features: ["assistant", "games"] },
-  { id: "basic-plus", label: "Basic+", permissions: ["browse", "bookmarks", "history", "assistant", "games"], features: ["bookmarks", "history", "assistant", "games"] },
-  { id: "ai", label: "AI", permissions: ["browse", "bookmarks", "history", "assistant", "games"], features: ["bookmarks", "history", "assistant", "games"] },
-  { id: "full-minus", label: "Full-", permissions: ["browse", "bookmarks", "history", "settings", "assistant", "games", "support"], features: ["bookmarks", "history", "settings", "assistant", "games", "support"] },
-  { id: "owner", label: "Owner", permissions: ["browse", "bookmarks", "history", "settings", "assistant", "games", "support"], features: ["bookmarks", "history", "settings", "assistant", "games", "support"] },
+  { id: "basic", label: "Basic", permissions: ["browse", "games"], features: ["games"] },
+  { id: "basic-plus", label: "Basic+", permissions: ["browse", "bookmarks", "history", "games"], features: ["bookmarks", "history", "games"] },
+  { id: "full-minus", label: "Full-", permissions: ["browse", "bookmarks", "history", "settings", "games", "support"], features: ["bookmarks", "history", "settings", "games", "support"] },
+  { id: "owner", label: "Owner", permissions: ["browse", "bookmarks", "history", "settings", "games", "support"], features: ["bookmarks", "history", "settings", "games", "support"] },
 ];
 const BUILT_IN_RANK_IDS = new Set(DEFAULT_RANKS.map(({ id }) => id));
 const DEFAULT_SETTINGS = {
@@ -424,7 +418,6 @@ function createDatabase(path) {
       expires_at TEXT,
       usage_limit INTEGER,
       usage_count INTEGER NOT NULL DEFAULT 0,
-      ai_usage_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       last_used_at TEXT,
       revoked_at TEXT
@@ -529,7 +522,6 @@ function createDatabase(path) {
   if (!accountColumns.has("username")) db.exec("ALTER TABLE accounts ADD COLUMN username TEXT");
   const tokenColumns = new Set(db.prepare("PRAGMA table_info(tokens)").all().map((column) => column.name));
   if (!tokenColumns.has("rank")) db.exec("ALTER TABLE tokens ADD COLUMN rank TEXT NOT NULL DEFAULT 'standard'");
-  if (!tokenColumns.has("ai_usage_count")) db.exec("ALTER TABLE tokens ADD COLUMN ai_usage_count INTEGER NOT NULL DEFAULT 0");
   const friendColumns = new Set(db.prepare("PRAGMA table_info(accounts)").all().map((column) => column.name));
   if (!friendColumns.has("is_friend")) db.exec("ALTER TABLE accounts ADD COLUMN is_friend INTEGER NOT NULL DEFAULT 0");
   if (!db.prepare("SELECT version FROM schema_migrations WHERE version = 3").get()) {
@@ -575,7 +567,7 @@ function createDatabase(path) {
       const migrations = [
         ["standard", DEFAULT_RANKS.find(({ id }) => id === "basic-plus")],
         ["without-ai", DEFAULT_RANKS.find(({ id }) => id === "basic-plus")],
-        ["with-ai", DEFAULT_RANKS.find(({ id }) => id === "ai")],
+        ["with-ai", DEFAULT_RANKS.find(({ id }) => id === "basic-plus")],
         ["full", DEFAULT_RANKS.find(({ id }) => id === "full-minus")],
       ];
       for (const [oldId, rank] of migrations) {
@@ -624,7 +616,7 @@ function createDatabase(path) {
     const expiresAt = new Date(now.getTime() + SESSION_MAX_AGE_MS).toISOString();
     db.exec("BEGIN IMMEDIATE");
     try {
-      for (const rank of DEFAULT_RANKS.filter(({ id }) => ["basic", "basic-plus", "ai"].includes(id))) {
+      for (const rank of DEFAULT_RANKS.filter(({ id }) => ["basic", "basic-plus"].includes(id))) {
         db.prepare("UPDATE ranks SET permissions_json = ?, features_json = ? WHERE id = ?")
           .run(JSON.stringify(rank.permissions), JSON.stringify(rank.features), rank.id);
         db.prepare("UPDATE accounts SET permissions_json = ?, features_json = ? WHERE rank = ? AND revoked_at IS NULL")
@@ -646,6 +638,48 @@ function createDatabase(path) {
         ON accounts(username COLLATE NOCASE) WHERE username IS NOT NULL;
       INSERT INTO schema_migrations(version, applied_at) VALUES (10, CURRENT_TIMESTAMP);
     `);
+  }
+  if (!db.prepare("SELECT version FROM schema_migrations WHERE version = 11").get()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const basicPlusRank = DEFAULT_RANKS.find(({ id }) => id === "basic-plus");
+      db.prepare("UPDATE accounts SET rank = ? WHERE rank = 'ai'").run(basicPlusRank.id);
+      db.prepare("UPDATE tokens SET rank = ? WHERE rank = 'ai'").run(basicPlusRank.id);
+      for (const table of ["ranks", "accounts"]) {
+        for (const row of db.prepare(`SELECT id, permissions_json, features_json FROM ${table}`).all()) {
+          const permissions = safeJson(row.permissions_json, []).filter((item) => item !== "assistant");
+          const features = safeJson(row.features_json, []).filter((item) => item !== "assistant");
+          db.prepare(`UPDATE ${table} SET permissions_json = ?, features_json = ? WHERE id = ?`)
+            .run(JSON.stringify(permissions), JSON.stringify(features), row.id);
+        }
+      }
+      for (const row of db.prepare("SELECT id, permissions_json FROM tokens").all()) {
+        const permissions = safeJson(row.permissions_json, []).filter((item) => item !== "assistant");
+        db.prepare("UPDATE tokens SET permissions_json = ? WHERE id = ?").run(JSON.stringify(permissions), row.id);
+      }
+      for (const row of db.prepare("SELECT id, settings_json FROM accounts").all()) {
+        const settings = safeJson(row.settings_json, {});
+        if (Array.isArray(settings.toolbarOrder)) {
+          settings.toolbarOrder = settings.toolbarOrder.filter((item) => item !== "assistant-open");
+          db.prepare("UPDATE accounts SET settings_json = ? WHERE id = ?").run(JSON.stringify(settings), row.id);
+        }
+      }
+      db.prepare("DELETE FROM ranks WHERE id = 'ai'").run();
+      const tokenColumns = new Set(db.prepare("PRAGMA table_info(tokens)").all().map((column) => column.name));
+      if (tokenColumns.has("ai_usage_count")) db.exec("ALTER TABLE tokens DROP COLUMN ai_usage_count");
+      const controls = db.prepare("SELECT value_json FROM site_settings WHERE key = 'controls'").get();
+      if (controls) {
+        const settings = safeJson(controls.value_json, DEFAULT_SITE_CONTROLS);
+        delete settings.assistantEnabled;
+        db.prepare("UPDATE site_settings SET value_json = ?, updated_at = ? WHERE key = 'controls'")
+          .run(JSON.stringify(settings), new Date().toISOString());
+      }
+      db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (11, CURRENT_TIMESTAMP)").run();
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
   return db;
 }
@@ -891,8 +925,6 @@ function rowToToken(row) {
     expiresAt: row.expires_at,
     usageLimit: row.usage_limit,
     usageCount: row.usage_count,
-    aiUsageLimit: LIMITED_AI_RANKS.has(row.rank) ? BASIC_AI_REQUEST_LIMIT : null,
-    aiUsageCount: row.ai_usage_count ?? 0,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at,
     revokedAt: row.revoked_at,
@@ -955,7 +987,6 @@ export async function createApp(options = {}) {
 
   const rateLimits = new Map();
   const userLoginLimit = options.userLoginLimit ?? 12;
-  let activeAiRequests = 0;
   const config = {
     secureCookie: options.secureCookie ?? env("NODE_ENV", "development") === "production",
     serverVersion: "1.0.0",
@@ -1082,96 +1113,7 @@ export async function createApp(options = {}) {
       return originalWriteHead.apply(this, args);
     };
   });
-  const aiModel = options.aiModel ?? env("OLLAMA_MODEL", "qwen3:4b");
-  const ollamaFetch = options.ollamaFetch ?? globalThis.fetch;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(aiModel)) {
-    db.close();
-    throw new Error("OLLAMA_MODEL contains unsupported characters.");
-  }
-  const aiAutostart = options.aiAutostart ?? env("OLLAMA_AUTOSTART", "1") !== "0";
-  const aiState = { status: aiAutostart ? "checking" : "stopped", startedByApp: false, error: "" };
   const desktopSecret = options.desktopSecret ?? env("DESKTOP_COMPANION_SECRET", "");
-  let ollamaChild = null;
-
-  async function ollamaAvailable() {
-    try {
-      const response = await ollamaFetch("http://127.0.0.1:11434/api/tags", { redirect: "error", signal: AbortSignal.timeout(900) });
-      return response.ok;
-    } catch {
-      return false;
-    }
-  }
-
-  async function findOllamaBinary() {
-    const configured = options.ollamaBinary ?? env("OLLAMA_BINARY", "");
-    const candidates = configured
-      ? (configured.includes("/") ? [resolve(ROOT, configured)] : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((directory) => resolve(directory, configured)))
-      : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((directory) => resolve(directory, "ollama"));
-    for (const candidate of candidates) {
-      try {
-        await access(candidate, fsConstants.X_OK);
-        return candidate;
-      } catch {
-        continue;
-      }
-    }
-    return null;
-  }
-
-  async function startOllamaIfNeeded() {
-    if (!aiAutostart) {
-      aiState.status = await ollamaAvailable() ? "running" : "stopped";
-      return;
-    }
-    if (await ollamaAvailable()) {
-      aiState.status = "running";
-      return;
-    }
-    const binary = await findOllamaBinary();
-    if (!binary) {
-      aiState.status = "unavailable";
-      aiState.error = "Ollama executable was not found on PATH.";
-      return;
-    }
-    try {
-      ollamaChild = spawn(binary, ["serve"], {
-        shell: false,
-        stdio: ["ignore", "ignore", "pipe"],
-        env: { ...process.env, OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_NO_CLOUD: "1" },
-      });
-      ollamaChild.stderr.setEncoding("utf8");
-      ollamaChild.stderr.on("data", (chunk) => {
-        const message = chunk.trim();
-        if (!/level=(?:ERROR|WARN)/.test(message)) return;
-        const summary = message.match(/\bmsg="([^"]*)"/)?.[1] ?? "Ollama reported a startup diagnostic.";
-        console.error(JSON.stringify({ level: "warn", component: "ollama", message: summary.slice(0, 200) }));
-      });
-      ollamaChild.once("spawn", () => {
-        aiState.startedByApp = true;
-        aiState.status = "starting";
-      });
-      ollamaChild.once("error", (error) => {
-        aiState.status = "unavailable";
-        aiState.error = error.message;
-        ollamaChild = null;
-        console.error(JSON.stringify({ level: "error", component: "ollama", message: error.message }));
-      });
-      ollamaChild.once("exit", (code, signal) => {
-        if (aiState.startedByApp) {
-          aiState.status = code === 0 ? "stopped" : "unavailable";
-          aiState.error = `Ollama exited (${signal ?? code ?? "unknown"}).`;
-          aiState.startedByApp = false;
-        }
-        ollamaChild = null;
-      });
-    } catch (error) {
-      aiState.status = "unavailable";
-      aiState.error = error.message;
-    }
-  }
-
-  await startOllamaIfNeeded();
-
   function consumeLimit(key, max, windowMs) {
     const now = Date.now();
     let item = rateLimits.get(key);
@@ -1413,7 +1355,7 @@ export async function createApp(options = {}) {
 
     if (method === "GET" && path === "/api/owner/dashboard/tokens") {
       requireOwner(session);
-      const rows = db.prepare(`SELECT id, rank, expires_at, usage_limit, usage_count, ai_usage_count, created_at, revoked_at
+      const rows = db.prepare(`SELECT id, rank, expires_at, usage_limit, usage_count, created_at, revoked_at
         FROM tokens ORDER BY created_at DESC LIMIT 500`).all();
       const now = Date.now();
       const tokens = rows.map((row) => {
@@ -1425,8 +1367,6 @@ export async function createApp(options = {}) {
           status,
           limit: row.usage_limit,
           used: row.usage_count,
-          aiLimit: LIMITED_AI_RANKS.has(row.rank) ? BASIC_AI_REQUEST_LIMIT : null,
-          aiUsed: row.ai_usage_count,
           expiresAt: row.expires_at,
           revokedAt: row.revoked_at,
           createdAt: row.created_at,
@@ -1969,7 +1909,7 @@ export async function createApp(options = {}) {
       const current = getSiteControls();
       const keys = Object.keys(DEFAULT_SITE_CONTROLS);
       if (keys.some((key) => typeof body[key] !== "boolean")) {
-        throw new HttpError(400, "Provide boolean values for maintenance, invitations and assistant controls.");
+        throw new HttpError(400, "Provide boolean values for maintenance and invitation controls.");
       }
       const settings = Object.fromEntries(keys.map((key) => [key, body[key]]));
       db.prepare("UPDATE site_settings SET value_json = ?, updated_at = ? WHERE key = 'controls'")
@@ -2012,14 +1952,12 @@ export async function createApp(options = {}) {
 
     if (method === "GET" && path === "/api/admin/summary") {
       requireOwner(session);
-      if (await ollamaAvailable()) aiState.status = "running";
       const activeUserSessions = db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE principal = 'user' AND expires_at > ?").get(new Date().toISOString()).count;
       const tokenStats = db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE 0 END) AS active FROM tokens")
         .get(new Date().toISOString());
       const usageStats = {
         visits: db.prepare("SELECT COUNT(*) AS count FROM history").get().count,
         bookmarks: db.prepare("SELECT COUNT(*) AS count FROM bookmarks").get().count,
-        assistantRequests: db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'assistant.request'").get().count,
       };
       sendJson(res, 200, {
         activeSessions: activeUserSessions,
@@ -2030,7 +1968,6 @@ export async function createApp(options = {}) {
         nodeVersion: process.version,
         database: "SQLite",
         siteControls,
-        localAi: { model: aiModel, autoStart: aiAutostart, serviceStatus: aiState.status, startedByApp: aiState.startedByApp, cloudDisabledForManagedServer: true },
         usage: usageStats,
       });
       return;
@@ -2200,8 +2137,6 @@ export async function createApp(options = {}) {
         expiresAt,
         usageLimit,
         usageCount: 0,
-        aiUsageLimit: LIMITED_AI_RANKS.has(rankId) ? BASIC_AI_REQUEST_LIMIT : null,
-        aiUsageCount: 0,
         createdAt: now,
         lastUsedAt: null,
         revokedAt: null,
@@ -2414,155 +2349,11 @@ export async function createApp(options = {}) {
     }
 
     if (method === "GET" && path === "/api/capabilities") {
-      const user = requirePrincipal(session, "user");
-      const features = safeJson(user.account.features_json, []);
-      const permissions = safeJson(user.account.permissions_json, []);
-      const aiLimit = LIMITED_AI_RANKS.has(user.token.rank) ? BASIC_AI_REQUEST_LIMIT : null;
-      const aiUsed = user.token.ai_usage_count ?? 0;
-      const aiRemaining = aiLimit === null ? null : Math.max(0, aiLimit - aiUsed);
-      const hasAiPermission = features.includes("assistant") && permissions.includes("assistant");
-      const aiAllowed = siteControls.assistantEnabled && hasAiPermission && (aiRemaining === null || aiRemaining > 0);
-      let modelInstalled = false;
-      let reachable = false;
-      if (aiAllowed) {
-        try {
-          const response = await ollamaFetch("http://127.0.0.1:11434/api/tags", { redirect: "error", signal: AbortSignal.timeout(1500) });
-          reachable = response.ok;
-          if (reachable) {
-            const tags = await response.json();
-            modelInstalled = Array.isArray(tags.models) && tags.models.some((item) => item.name === aiModel || item.model === aiModel);
-          }
-          aiState.status = reachable ? "running" : aiState.status;
-        } catch {
-          reachable = false;
-          if (aiAutostart && aiState.startedByApp) aiState.status = "starting";
-        }
-      }
+      requirePrincipal(session, "user");
       sendJson(res, 200, {
         downloads: { available: false, reason: "A web app cannot observe or manage host-browser downloads. This requires a signed desktop application." },
-        desktopControl: { available: false, reason: "No desktop companion is installed or paired. Remote input and screen sharing are intentionally unavailable here." },
-        ai: {
-          allowed: aiAllowed,
-          reachable,
-          model: aiModel,
-          modelInstalled,
-          serviceStatus: aiAllowed ? aiState.status : "not_allowed",
-          startedByApp: aiState.startedByApp,
-          usage: { limit: aiLimit, used: aiUsed, remaining: aiRemaining },
-          reason: !siteControls.assistantEnabled ? "The owner has disabled local assistant access for this site." : (!hasAiPermission ? "The account does not have local assistant permission." : (aiRemaining === 0 ? "This token has used all 20 Basic AI requests." : (!reachable ? "The local Ollama service is not responding yet." : (!modelInstalled ? `Model ${aiModel} is not installed. Install it locally with Ollama before chatting.` : "")))),
-        },
-        features,
+        desktopControl: { available: false, reason: "Desktop sharing and input require the local companion and owner pairing." },
       });
-      return;
-    }
-
-    if (method === "POST" && path === "/api/ai/chat") {
-      const user = requirePrincipal(session, "user");
-      requireCsrf(req, user);
-      requirePermission(user, "assistant");
-      if (!siteControls.assistantEnabled) throw new HttpError(403, "The owner has disabled local assistant access for this site.", "assistant_disabled");
-      consumeLimit(`ai:${user.account_id}`, 30, 5 * 60_000);
-      const aiLimit = LIMITED_AI_RANKS.has(user.token.rank) ? BASIC_AI_REQUEST_LIMIT : null;
-      if (aiLimit !== null && (user.token.ai_usage_count ?? 0) >= aiLimit) {
-        throw new HttpError(429, "This invitation has used all 20 Basic AI requests.", "ai_quota_exhausted");
-      }
-      const body = await readBody(req);
-      if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 20) {
-        throw new HttpError(400, "Send between 1 and 20 chat messages.");
-      }
-      const messages = [];
-      let totalChars = 0;
-      for (const message of body.messages) {
-        if (!message || !["user", "assistant"].includes(message.role) || typeof message.content !== "string" || !message.content.trim() || message.content.length > 8000) {
-          throw new HttpError(400, "Chat messages must contain a supported role and up to 8,000 characters.");
-        }
-        totalChars += message.content.length;
-        messages.push({ role: message.role, content: message.content });
-      }
-      if (totalChars > 24_000 || messages.at(-1).role !== "user") {
-        throw new HttpError(400, "Chat context is too large or does not end with a user message.");
-      }
-      if (activeAiRequests >= 1) throw new HttpError(429, "The local model is busy with another response. Try again shortly.", "ai_busy");
-      activeAiRequests += 1;
-      let upstream;
-      const streamAbort = new AbortController();
-      try {
-        upstream = await ollamaFetch("http://127.0.0.1:11434/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-          redirect: "error",
-          signal: AbortSignal.any([streamAbort.signal, AbortSignal.timeout(180_000)]),
-          body: JSON.stringify({
-            model: aiModel,
-            stream: true,
-            think: false,
-            options: { num_ctx: 4096, num_predict: 512 },
-            messages: [
-              {
-                role: "system",
-                content: "You are Nightjar's local assistant. Help with general questions and concise writing. You have no access to browser tabs, website content, local files, credentials, desktop sharing, or remote controls. Do not claim to have used tools or accessed the device.",
-              },
-              ...messages,
-            ],
-          }),
-        });
-      } catch {
-        activeAiRequests -= 1;
-        throw new HttpError(503, "The local Ollama service is unavailable. It starts automatically when configured; check its status and try again.", "ai_unavailable");
-      }
-      if (!upstream.ok || !upstream.body) {
-        const detail = (await upstream.text().catch(() => "")).slice(0, 300);
-        activeAiRequests -= 1;
-        if (upstream.status === 404) throw new HttpError(503, `Ollama could not find ${aiModel}. Install that model locally, then retry.`, "ai_model_missing");
-        throw new HttpError(502, `Local Ollama returned an error${detail ? `: ${detail}` : "."}`, "ai_upstream_error");
-      }
-      db.prepare("UPDATE tokens SET ai_usage_count = ai_usage_count + 1 WHERE id = ?").run(user.token_id);
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-store, no-transform",
-        "X-Accel-Buffering": "no",
-        "X-Content-Type-Options": "nosniff",
-      });
-      res.flushHeaders?.();
-      const onClose = () => streamAbort.abort();
-      res.once("close", onClose);
-      const reader = upstream.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      try {
-        let finished = false;
-        while (true) {
-          const { done, value } = await reader.read();
-          buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            let chunk;
-            try {
-              chunk = JSON.parse(line);
-            } catch {
-              continue;
-            }
-            const text = chunk.message?.content;
-            if (typeof text === "string" && text && !res.destroyed) res.write(`data: ${JSON.stringify({ text })}\n\n`);
-            if (chunk.done) {
-              if (!res.destroyed) res.write("data: {\"done\":true}\n\n");
-              finished = true;
-              break;
-            }
-          }
-          if (done || finished || res.destroyed) break;
-        }
-      } catch (error) {
-        if (!res.destroyed && !streamAbort.signal.aborted) res.write(`data: ${JSON.stringify({ error: "Local model streaming failed. Try again." })}\n\n`);
-      } finally {
-        reader.releaseLock();
-        activeAiRequests -= 1;
-        res.end();
-        res.removeListener("close", onClose);
-      }
-      audit(db, user.account.label, "assistant.request", user.account_id, { messageCount: messages.length, model: aiModel }, ip);
       return;
     }
 
@@ -2815,10 +2606,6 @@ export async function createApp(options = {}) {
       clearInterval(proxyMaintenanceTimer);
       for (const sessionId of proxySockets.keys()) closeProxySession(sessionId);
       for (const sessionId of rammerheadSessions.values()) closeProxySession(sessionId.userSessionId);
-      if (ollamaChild) {
-        ollamaChild.kill("SIGTERM");
-        ollamaChild = null;
-      }
     },
   };
 }
@@ -2937,15 +2724,14 @@ quit
 Create options:
 --account-label "Guest"          Account label
 --account-id <uuid>              Add a replacement invitation to an existing account
---rank <rank-id>                 basic,basic-plus,ai,full-minus,owner or custom
+--rank <rank-id>                 basic,basic-plus,full-minus,owner or custom
 --uses 1                         Every invitation is single-use
 --expires <date-or-timestamp>    e.g. 2026-12-31
---permissions <comma-list>       browse,bookmarks,history,settings,assistant,games,support
---features <comma-list|none>     bookmarks,history,settings,assistant,games,support
+--permissions <comma-list>       browse,bookmarks,history,settings,games,support
+--features <comma-list|none>     bookmarks,history,settings,games,support
  
 Each invitation can be redeemed once. The signed-in browser uses an HttpOnly cookie session;
-use \`token renew\` to issue a replacement. Basic and Basic+ include 20 lifetime local AI
-requests per token; AI, Full- and Owner include unlimited local AI. Only Owner rank
+use \`token renew\` to issue a replacement. Only Owner rank
 grants owner-console access. Enabled features must also appear in permissions.
 A token is shown only once.
 Revoking a token also terminates the session created by that token.`);
