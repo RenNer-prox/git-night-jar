@@ -33,7 +33,15 @@ On the same Linux PC that runs Nightjar, open a terminal in the project folder a
 npm run companion:setup
 ```
 
-The setup helper checks for `grim`, `ydotool`, and `ydotoold`, offers to install the packages using the detected package manager, creates `DESKTOP_COMPANION_SECRET` in `.env` without replacing an existing secret, and starts the companion. Keep that terminal open while using the owner console. The helper starts a temporary `ydotoold` daemon for the session when permissions allow; if `/dev/uinput` is not accessible, screen viewing can still work but remote input may need local Linux permission setup.
+The setup helper checks for `grim`, `ydotool`, and `ydotoold`, offers to install the packages using the detected package manager, and creates `DESKTOP_COMPANION_SECRET` in `.env` without replacing an existing valid secret. This is a one-time setup; it does not leave a second terminal running.
+
+After setup, start Flux normally with `npm start` (or `npm run dev`). The launcher automatically starts a temporary `ydotoold` daemon and the desktop companion when Flux is started from a local Linux Wayland session. It stops those child processes when Flux exits. On a hosted server or a non-graphical session, Flux starts normally and skips the local desktop companion.
+
+Open the owner console on that same PC at `http://localhost:4173` or `http://127.0.0.1:4173`, then choose **Pair this owner session**. Approve screen sharing and mouse/keyboard input separately in the local terminal when prompted. The launcher does not install a background service or make the companion accessible over the network.
+
+After setup, start Flux normally with `npm start` (or `npm run dev`). The launcher automatically starts a temporary `ydotoold` daemon and the desktop companion when Flux is started from a local Linux Wayland session. It stops those child processes when Flux exits. On a hosted server or a non-graphical session, Flux starts normally and skips the local desktop companion.
+
+Open the owner console on that same PC at `http://localhost:4173` or `http://127.0.0.1:4173`, then choose **Pair this owner session**. Approve screen sharing and mouse/keyboard input separately in the local terminal when prompted. The launcher does not install a background service or make the companion accessible over the network.
 
 Open the owner console on that same PC at `http://localhost:4173` or `http://127.0.0.1:4173`, copy or run the setup command, then choose **Pair this owner session**. Approve screen sharing and mouse/keyboard input separately in the local terminal when prompted. The setup helper does not install a background service or make the companion accessible over the network.
 

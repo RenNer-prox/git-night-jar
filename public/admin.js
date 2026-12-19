@@ -371,7 +371,7 @@ async function companionRequest(path, { body, token = state.desktopSession } = {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Error("Cannot reach the local companion. In the Nightjar project folder on this PC, run `npm run companion:setup` and keep that terminal open.");
+    throw new Error("Cannot reach the local companion. Run `npm run companion:setup` once in the Flux project folder, then restart Flux.");
   }
   if ((response.headers.get("content-type") ?? "").startsWith("image/")) {
     if (!response.ok) throw new Error("The local companion could not capture the screen.");
@@ -851,7 +851,7 @@ $("#save-site-controls").addEventListener("click", () => void saveSiteControls()
 $("#desktop-copy-setup").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText("npm run companion:setup");
-    setDesktopMessage("Setup command copied. Run it from the Nightjar project folder on this PC.");
+    setDesktopMessage("Setup command copied. Run it once from the Flux project folder on this PC.");
   } catch {
     setDesktopMessage("Copy was blocked by the browser. Select the displayed command and copy it manually.");
   }
