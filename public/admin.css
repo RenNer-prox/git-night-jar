@@ -10,7 +10,7 @@
 .admin-layout { min-height: 0; flex: 1; display: flex; }
 .admin-rail { width: 188px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 20px 12px; border-right: 1px solid var(--border); background: var(--surface-quiet); }
 .rail-item { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; border-radius: 8px; color: var(--muted); background: transparent; font-size: 10px; text-decoration: none; cursor: pointer; text-align: left; }
-.rail-item > span { width: 16px; color: var(--subtle); text-align: center; font-size: 14px; }
+.rail-item > span { width: 16px; color: var(--icon-contrast); text-align: center; font-size: 14px; }
 .rail-item:hover { color: var(--text); background: var(--surface-hover); }
 .rail-item.selected { color: var(--text); background: var(--surface-hover); box-shadow: inset 2px 0 var(--accent); }
 .rail-item.selected > span { color: var(--accent); }
@@ -25,7 +25,7 @@
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 13px; }
 .metric-card { min-height: 91px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .metric-label { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 9px; }
-.metric-glyph { width: 23px; height: 23px; display: grid; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); font-size: 12px; }
+.metric-glyph { width: 23px; height: 23px; display: grid; place-items: center; border-radius: 8px; color: var(--icon-contrast); background: var(--accent-soft); font-size: 12px; }
 .metric-value { margin-top: 12px; font-size: 21px; font-weight: 560; letter-spacing: -.5px; }
 .metric-foot { margin-top: 3px; color: var(--subtle); font-size: 9px; }
 .admin-section-card { margin-top: 13px; padding: 16px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
@@ -137,3 +137,7 @@
 .feedback-message { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .feedback-status { display: grid; gap: 5px; color: var(--muted); font-size: 9px; }
 .feedback-status select { height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: var(--bg); }
+
+.desktop-setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 12px 0 0; }
+.desktop-setup-command { padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--icon-contrast); background: var(--surface-quiet); font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; user-select: all; }
+.desktop-setup-hint { color: var(--muted); font-size: 9px; line-height: 1.5; }

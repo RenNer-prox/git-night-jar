@@ -25,6 +25,19 @@ The application, API, Rammerhead proxy, and game player are served by one Node p
 
 The web application does not control the host browser or access local files. An optional Linux companion is included for use from the owner console on the **same PC**. It binds only to `127.0.0.1` and starts only when manually launched. Pairing is one-click and authorized by the authenticated owner session plus CSRF-protected, short-lived, one-use signed ticket; there is no pairing code. While paired, the owner session is revalidated every 15 seconds and the companion disconnects when that session becomes invalid. Screen sharing and mouse/keyboard input still require separate local terminal approval. It never enables system RDP, changes firewall rules, or provides a shell-command endpoint. The current preview uses repeated screenshots rather than smooth video; input is limited to pointer clicks, an allowlist of navigation keys, and short printable text. Owner-only desktop access is not available to invitation accounts.
 
+### Quick Linux desktop setup
+
+On the same Linux PC that runs Nightjar, open a terminal in the project folder and run:
+
+```sh
+npm run companion:setup
+```
+
+The setup helper checks for `grim`, `ydotool`, and `ydotoold`, offers to install the packages using the detected package manager, creates `DESKTOP_COMPANION_SECRET` in `.env` without replacing an existing secret, and starts the companion. Keep that terminal open while using the owner console. The helper starts a temporary `ydotoold` daemon for the session when permissions allow; if `/dev/uinput` is not accessible, screen viewing can still work but remote input may need local Linux permission setup.
+
+Open the owner console on that same PC at `http://localhost:4173` or `http://127.0.0.1:4173`, copy or run the setup command, then choose **Pair this owner session**. Approve screen sharing and mouse/keyboard input separately in the local terminal when prompted. The setup helper does not install a background service or make the companion accessible over the network.
+
+
 On the first sign-in for an account, choose a 3–24 character username containing letters, numbers, or underscores. Usernames are globally unique without regard to case and cannot be changed. Add another account by username from **Friends & chat** on the home page; messages are enabled only after the recipient accepts the request. Messages are private to the two accepted accounts, limited to 2,000 characters, and refreshed automatically while the chat is open. This user social system is separate from the Owner console's invitee Friends list.
 
 Invitation tokens are bearer credentials until first redemption. Single-use tokens prevent reuse after the intended person signs in, but no cookie can determine who receives a token first. Keep invitations private and deliver them only to the intended person. After redemption, the browser does not need the token again: refreshes use the HttpOnly cookie. If that browser session is lost or expires, the owner issues a replacement invitation.

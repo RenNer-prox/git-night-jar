@@ -21,7 +21,8 @@
     "predev": "npm run build:proxy",
     "manage": "node admin-cli.js",
     "companion": "python3 desktop-companion/companion.py",
-    "test": "node --test"
+    "test": "node --test",
+    "companion:setup": "bash scripts/companion-setup.sh"
   },
   "devDependencies": {
     "typescript": "5.9.3"

@@ -371,7 +371,7 @@ async function companionRequest(path, { body, token = state.desktopSession } = {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Error("Cannot reach the local companion. Start it in a separate terminal with `npm run companion`.");
+    throw new Error("Cannot reach the local companion. In the Nightjar project folder on this PC, run `npm run companion:setup` and keep that terminal open.");
   }
   if ((response.headers.get("content-type") ?? "").startsWith("image/")) {
     if (!response.ok) throw new Error("The local companion could not capture the screen.");
@@ -848,6 +848,14 @@ $("#refresh-sessions").addEventListener("click", () => void loadSessions().catch
 $("#refresh-feedback").addEventListener("click", () => void loadFeedback().catch((error) => toast(error.message)));
 $("#refresh-audit").addEventListener("click", () => void api("/api/admin/audit?limit=100").then((result) => { state.audits = result.items; renderAudit(); }).catch((error) => toast(error.message)));
 $("#save-site-controls").addEventListener("click", () => void saveSiteControls());
+$("#desktop-copy-setup").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText("npm run companion:setup");
+    setDesktopMessage("Setup command copied. Run it from the Nightjar project folder on this PC.");
+  } catch {
+    setDesktopMessage("Copy was blocked by the browser. Select the displayed command and copy it manually.");
+  }
+});
 $("#desktop-pair").addEventListener("click", () => void pairDesktop());
 $("#desktop-start").addEventListener("click", () => void startDesktopSharing());
 $("#desktop-enable-input").addEventListener("click", () => void enableDesktopInput());
