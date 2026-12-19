@@ -129,13 +129,11 @@ function renderMetrics() {
     ["Session enforcement", "Multiple sessions per account · rolling 90-day expiry · owner revocation", "Active", false],
     ["Admin isolation", "Separate owner session and protected endpoints", "Active", false],
     ["Browser boundary", "Rammerhead on a separate origin; public HTTP(S) destinations and ports 80/443 only", "Scoped", false],
-    ["Local AI assistant", `${state.summary.localAi.model} · auto-start ${state.summary.localAi.autoStart ? "enabled" : "disabled"} · ${state.summary.localAi.serviceStatus}`, state.summary.localAi.startedByApp ? "Started by Nightjar" : "Loopback only", !state.summary.localAi.autoStart],
-    ["Desktop companion", state.desktopSession ? "Locally paired · no shell-command API" : "Manual start · loopback only · local approval", state.desktopSharing ? "Active" : "Not sharing", !state.desktopSession],
+    ["Desktop companion", state.desktopSession ? "Locally paired · no shell-command API" : "Auto-starts with Flux · loopback only · local approval", state.desktopSharing ? "Active" : "Not sharing", !state.desktopSession],
   ].map(([title, desc, status, warn]) => `<div class="security-item"><span class="security-icon${warn ? " warning" : ""}">${warn ? "!" : "✓"}</span><div class="security-copy"><strong>${esc(title)} · ${esc(status)}</strong><span>${esc(desc)}</span></div></div>`).join("");
   $("#usage-stats").innerHTML = [
     ["Page visits", state.summary.usage.visits],
     ["Bookmarks", state.summary.usage.bookmarks],
-    ["Local assistant requests", state.summary.usage.assistantRequests],
   ].map(([label, value]) => `<div class="usage-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join("");
 }
 
@@ -164,7 +162,7 @@ function renderRanks() {
     root.innerHTML = '<div class="table-empty">No access ranks are configured. Add a rank before creating an invitation.</div>';
     return;
   }
-  root.innerHTML = `<div class="rank-grid">${state.ranks.map((rank) => `<article class="rank-card"><div class="rank-heading"><strong>${esc(rank.label)}</strong>${["basic", "basic-plus", "ai", "full-minus", "owner"].includes(rank.id) ? '<span class="status-badge active">built in</span>' : `<button class="danger-button" type="button" data-delete-rank="${esc(rank.id)}" aria-label="Remove ${esc(rank.label)} rank">Remove</button>`}</div><div class="rank-id mono">${esc(rank.id)}</div><div class="token-permissions">${rank.features.includes("assistant") ? `<span>${["basic", "basic-plus"].includes(rank.id) ? "AI · 20 requests per token" : "Unlimited AI"}</span>` : "<span>AI disabled</span>"}${rank.permissions.map((item) => `<span>${esc(item)}</span>`).join("")}</div><div class="table-secondary">Features: ${esc(rank.features.join(", ") || "none")}</div></article>`).join("")}</div>`;
+  root.innerHTML = `<div class="rank-grid">${state.ranks.map((rank) => `<article class="rank-card"><div class="rank-heading"><strong>${esc(rank.label)}</strong>${["basic", "basic-plus", "full-minus", "owner"].includes(rank.id) ? '<span class="status-badge active">built in</span>' : `<button class="danger-button" type="button" data-delete-rank="${esc(rank.id)}" aria-label="Remove ${esc(rank.label)} rank">Remove</button>`}</div><div class="rank-id mono">${esc(rank.id)}</div><div class="token-permissions">${rank.permissions.map((item) => `<span>${esc(item)}</span>`).join("")}</div><div class="table-secondary">Features: ${esc(rank.features.join(", ") || "none")}</div></article>`).join("")}</div>`;
   $$("[data-delete-rank]").forEach((button) => button.addEventListener("click", () => void deleteRank(button.dataset.deleteRank)));
 }
 
@@ -182,8 +180,8 @@ function renderAccounts() {
 function editAccount(id) {
   const account = state.accounts.find((item) => item.id === id);
   if (!account || account.revokedAt) return;
-  const permissions = ["bookmarks", "history", "settings", "assistant", "games", "support"];
-  const features = ["bookmarks", "history", "settings", "assistant", "games", "support"];
+  const permissions = ["bookmarks", "history", "settings", "games", "support"];
+  const features = ["bookmarks", "history", "settings", "games", "support"];
   const savedRank = state.ranks.some((rank) => rank.id === account.rank)
     ? ""
     : `<option value="${esc(account.rank)}" selected>Saved permissions (${esc(account.rank)})</option>`;
@@ -193,9 +191,9 @@ function editAccount(id) {
     wide: true,
     content: `<form id="account-form" class="admin-invite-form">
       <label class="form-field wide-field"><span class="field-label">Account label</span><input class="field-input" name="label" maxlength="80" required value="${esc(account.label)}"></label>
-      <label class="form-field wide-field"><span class="field-label">Access rank</span><select class="field-select" name="rank">${savedRank}${state.ranks.map((rank) => `<option value="${esc(rank.id)}" ${rank.id === account.rank ? "selected" : ""}>${esc(rank.label)} · ${rank.features.includes("assistant") ? "AI enabled" : "No AI"}</option>`).join("")}</select></label>
-      <div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}" ${account.permissions.includes(item) ? "checked" : ""}>${item === "assistant" ? "Local AI assistant" : item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
-      <div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}" ${account.features.includes(item) ? "checked" : ""}>${item === "assistant" ? "Local AI assistant" : item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
+      <label class="form-field wide-field"><span class="field-label">Access rank</span><select class="field-select" name="rank">${savedRank}${state.ranks.map((rank) => `<option value="${esc(rank.id)}" ${rank.id === account.rank ? "selected" : ""}>${esc(rank.label)}</option>`).join("")}</select></label>
+      <div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}" ${account.permissions.includes(item) ? "checked" : ""}>${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
+      <div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}" ${account.features.includes(item) ? "checked" : ""}>${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
       <label class="form-field"><span class="field-label">Theme</span><select class="field-select" name="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
       <label class="form-field"><span class="field-label">Accent color</span><input class="field-input" name="accent" type="color"></label>
       <label class="form-field"><span class="field-label">Interface density</span><select class="field-select" name="density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
@@ -273,7 +271,6 @@ function renderSiteControls() {
   if (!state.siteControls) return;
   $("#control-maintenance").checked = state.siteControls.maintenanceMode;
   $("#control-invitations").checked = state.siteControls.invitationsEnabled;
-  $("#control-assistant").checked = state.siteControls.assistantEnabled;
 }
 
 function renderFeedback() {
@@ -338,7 +335,6 @@ async function saveSiteControls() {
   const settings = {
     maintenanceMode: $("#control-maintenance").checked,
     invitationsEnabled: $("#control-invitations").checked,
-    assistantEnabled: $("#control-assistant").checked,
   };
   try {
     const result = await api("/api/admin/site-controls", { method: "PATCH", body: settings });
@@ -555,12 +551,12 @@ function setPanel(name) {
 }
 
 function createRankDialog() {
-  const permissions = ["bookmarks", "history", "settings", "assistant", "games", "support"];
-  const features = ["bookmarks", "history", "settings", "assistant", "games", "support"];
+  const permissions = ["bookmarks", "history", "settings", "games", "support"];
+  const features = ["bookmarks", "history", "settings", "games", "support"];
   openDialog({
     title: "Create access rank",
     description: "Ranks are reusable permission presets for new invitations.",
-    content: `<form id="rank-form" class="admin-invite-form"><label class="form-field wide-field"><span class="field-label">Rank name</span><input class="field-input" name="label" maxlength="40" required placeholder="e.g. Study group"></label><div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}">${item === "assistant" ? "Local AI assistant" : item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div><div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}">${item === "assistant" ? "Local AI assistant" : item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div></form>`,
+    content: `<form id="rank-form" class="admin-invite-form"><label class="form-field wide-field"><span class="field-label">Rank name</span><input class="field-input" name="label" maxlength="40" required placeholder="e.g. Study group"></label><div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}">${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div><div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}">${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div></form>`,
     footer: '<span class="muted" style="font-size:9px">Ranks cannot grant owner or desktop access.</span><div class="dialog-footer-right"><button class="secondary-button" data-close-dialog type="button">Cancel</button><button id="save-rank" class="primary-button" type="button">Save rank</button></div>',
   });
   $("[data-close-dialog]").addEventListener("click", closeDialog);
@@ -595,7 +591,7 @@ async function deleteRank(id) {
 function inviteForm() {
   const defaultRank = state.ranks.find((rank) => rank.id === "basic-plus") ?? state.ranks[0];
   const accountOptions = state.accounts.filter((account) => !account.revokedAt).map((account) => `<option value="${esc(account.id)}">${esc(account.label)} · ${esc(account.id.slice(0, 8))}</option>`).join("");
-  const rankOptions = `<option value="">Use saved account permissions</option>${state.ranks.map((rank) => `<option value="${esc(rank.id)}" ${rank.id === defaultRank?.id ? "selected" : ""}>${esc(rank.label)} · ${rank.features.includes("assistant") ? "AI enabled" : "No AI"}</option>`).join("")}`;
+  const rankOptions = `<option value="">Use saved account permissions</option>${state.ranks.map((rank) => `<option value="${esc(rank.id)}" ${rank.id === defaultRank?.id ? "selected" : ""}>${esc(rank.label)}</option>`).join("")}`;
   return `<form id="invite-form" class="admin-invite-form">
     <label class="form-field"><span class="field-label">Token label</span><input class="field-input" name="label" maxlength="80" required placeholder="e.g. Guest · laptop"></label>
     <label class="form-field"><span class="field-label">Account</span><select class="field-select" name="accountId"><option value="">Create a new account</option>${accountOptions}</select></label>
@@ -608,7 +604,6 @@ function inviteForm() {
       <label class="check-option"><input type="checkbox" name="permission" value="bookmarks" checked> Bookmarks</label>
       <label class="check-option"><input type="checkbox" name="permission" value="history" checked> History</label>
       <label class="check-option"><input type="checkbox" name="permission" value="settings" checked> Settings</label>
-      <label class="check-option"><input type="checkbox" name="permission" value="assistant" checked> Local AI assistant</label>
       <label class="check-option"><input type="checkbox" name="permission" value="games" checked> Math games</label>
       <label class="check-option"><input type="checkbox" name="permission" value="support" checked> Support and suggestions</label>
     </div></div>
@@ -616,7 +611,6 @@ function inviteForm() {
       <label class="check-option"><input type="checkbox" name="feature" value="bookmarks" checked> Bookmarks</label>
       <label class="check-option"><input type="checkbox" name="feature" value="history" checked> History</label>
       <label class="check-option"><input type="checkbox" name="feature" value="settings" checked> Settings</label>
-      <label class="check-option"><input type="checkbox" name="feature" value="assistant" checked> Local AI assistant</label>
       <label class="check-option"><input type="checkbox" name="feature" value="games" checked> Math games</label>
       <label class="check-option"><input type="checkbox" name="feature" value="support" checked> Support and suggestions</label>
     </div></div>
