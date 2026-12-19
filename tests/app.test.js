@@ -396,11 +396,17 @@ test("hashes invitation tokens, enforces permissions, and persists bookmarks, hi
 
   const savedSettings = await request("/api/settings", {
     method: "PUT", cookie: userCookie, csrf: userCsrf,
-    body: { settings: { theme: "light", accent: "#286f91", density: "compact", homepage: "home", searchProvider: "brave", customCursor: false, privacy: { suppressReferrer: false, clearOnExit: true } } },
+    body: { settings: { theme: "light", accent: "#286f91", density: "compact", homepage: "home", searchProvider: "brave", customCursor: false, cursorStyle: "crosshair", cursorSize: 32, cursorColor: "white", cursorTrail: true, privacy: { suppressReferrer: false, clearOnExit: true } } },
   });
   assert.equal(savedSettings.response.status, 200, JSON.stringify(savedSettings.data));
   const reloaded = await request("/api/session", { cookie: userCookie });
   assert.equal(reloaded.data.account.settings.theme, "light");
+  assert.equal(reloaded.data.account.settings.cursorStyle, "crosshair");
+  assert.equal(reloaded.data.account.settings.cursorSize, 32);
+  assert.equal(reloaded.data.account.settings.cursorColor, "white");
+  assert.equal(reloaded.data.account.settings.cursorTrail, true);
+  const invalidCursor = await request("/api/settings", { method: "PUT", cookie: userCookie, csrf: userCsrf, body: { settings: { ...reloaded.data.account.settings, cursorStyle: "not-a-cursor" } } });
+  assert.equal(invalidCursor.response.status, 400);
   assert.equal(reloaded.data.csrf, userCsrf);
 
   const unsafeAddress = await request("/api/browser/resolve?q=javascript%3Aalert(1)", { cookie: userCookie });
