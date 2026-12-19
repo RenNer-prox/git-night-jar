@@ -87,7 +87,10 @@ const state = {
 };
 const GAMES_LINKS_URL = "https://api.bearstool.com/gamelinks";
 const GAMES_PAGE_SIZE = 60;
-state.apiToken = API_MODE ? localStorage.getItem(API_SESSION_KEY) ?? "" : "";
+state.apiToken = "";
+if (API_MODE) {
+  try { state.apiToken = localStorage.getItem(API_SESSION_KEY) ?? ""; } catch {}
+}
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const coarsePointer = matchMedia("(pointer: coarse)");
 
@@ -225,7 +228,7 @@ function loadLocalState() {
       state.closed = Array.isArray(saved.closed) ? saved.closed.slice(0, 12) : [];
     }
   } catch {
-    localStorage.removeItem(getStorageKey("tabs"));
+    try { localStorage.removeItem(getStorageKey("tabs")); } catch {}
   }
   if (!state.tabs.length) createTab(false);
 }
