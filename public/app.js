@@ -27,13 +27,12 @@ const iconPaths = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.1 1.9c-1 .8-1.7 1.2-1.7 2.6"/><path d="M12 17h.01"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
   moon: '<path d="M20.4 15.4A8.5 8.5 0 0 1 8.6 3.6 8.5 8.5 0 1 0 20.4 15.4Z"/>',
-  games: '<path d="M6 8h12a4 4 0 0 1 3.8 5.3l-1.3 4a2.5 2.5 0 0 1-4.3 1l-1.1-1.3h-5l-1.1 1.3a2.5 2.5 0 0 1-4.3-1l-1.3-4A4 4 0 0 1 6 8Z"/><path d="M8 11v4m-2-2h4m5-1h.01M18 14h.01"/>',
 };
 const svg = (name, size = 16) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${iconPaths[name] ?? ""}</svg>`;
 const icons = {
   "#back": "back", "#forward": "forward", "#reload": "reload", "#home": "home", "#bookmark-current": "bookmark",
   "#new-tab": "plus", "#signout": "external", "#bookmarks-open": "bookmarkList", "#history-open": "history",
-  "#downloads-open": "download", "#games-open": "games", "#open-regular": "external", "#settings-open": "settings", "#help-open": "help", ".admin-link": "settings", "#toggle-token": "eye",
+  "#downloads-open": "download", "#open-regular": "external", "#settings-open": "settings", "#help-open": "help", ".admin-link": "settings", "#toggle-token": "eye",
   ".shield-icon": "shield", "#address-security": "lock", ".search-glyph": "search",
 };
 for (const [selector, name] of Object.entries(icons)) {
@@ -54,7 +53,7 @@ const defaults = {
   cursorTrail: false,
   customTitle: "",
   customIcon: "",
-  toolbarOrder: ["bookmarks-open", "history-open", "downloads-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"],
+  toolbarOrder: ["bookmarks-open", "history-open", "downloads-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"],
   privacy: { suppressReferrer: true, clearOnExit: false },
 };
 const state = {
@@ -74,24 +73,14 @@ const state = {
   pageLoading: false,
   pageFrameRequestedUrl: "",
   proxyOrigin: "",
-  gameOrigin: "",
   proxySessionId: "",
   proxyReady: false,
-  games: null,
-  gamesFetchAbort: null,
-  gameFetchAbort: null,
   social: { friends: [], incoming: [], outgoing: [], activeFriend: null, messages: [], refreshTimer: 0 },
-  activeGame: null,
-  gamesVisibleCount: 60,
-  gameTimer: 0,
-  game: null,
   music: { results: [], queue: [], currentIndex: -1, current: null, searchAbort: null },
 };
 const musicAudio = new Audio();
 musicAudio.preload = "none";
 musicAudio.volume = 0.7;
-const GAMES_LINKS_URL = "https://api.bearstool.com/gamelinks";
-const GAMES_PAGE_SIZE = 60;
 state.apiToken = "";
 if (API_MODE) {
   try { state.apiToken = localStorage.getItem(API_SESSION_KEY) ?? ""; } catch {}
@@ -156,7 +145,6 @@ function showYoutubeVideo(tab, address, { replace = false } = {}) {
   if (tab.id === state.activeId) {
     $("#address").value = address;
     $("#home-surface").hidden = true;
-    $("#games-surface").hidden = true;
     $("#page-panel").hidden = false;
     $("#page-frame").hidden = true;
     $("#youtube-player").hidden = false;
@@ -177,23 +165,8 @@ function showYoutubeVideo(tab, address, { replace = false } = {}) {
   return true;
 }
 
-function nightjarGameRoute(address) {
-  try {
-    const url = new URL(address);
-    if (url.protocol !== "nightjar:" || url.hostname !== "games" || url.username || url.password || url.search || url.hash) return null;
-    if (!url.pathname || url.pathname === "/") return { address: "nightjar://games", gameId: null };
-    const match = url.pathname.match(/^\/([^/]+)$/);
-    if (!match) return null;
-    const gameId = decodeURIComponent(match[1]);
-    if (!gameId || gameId.length > 128) return null;
-    return { address: `nightjar://games/${encodeURIComponent(gameId)}`, gameId };
-  } catch {
-    return null;
-  }
-}
-
 function isRestorableAddress(address) {
-  return /^https?:\/\//i.test(address) || nightjarGameRoute(address) !== null;
+  return /^https?:\/\//i.test(address);
 }
 
 function activeTab() {
@@ -224,9 +197,8 @@ function loadLocalState() {
       state.tabs = saved.tabs.slice(0, 12).map((tab) => ({
         id: typeof tab.id === "string" ? tab.id : crypto.randomUUID(),
         title: typeof tab.title === "string" ? tab.title.slice(0, 90) : "New tab",
-        url: typeof tab.url === "string" && isRestorableAddress(tab.url) ? (nightjarGameRoute(tab.url)?.address ?? tab.url) : "",
-        stack: Array.isArray(tab.stack) ? tab.stack.filter((url) => typeof url === "string" && isRestorableAddress(url)).slice(0, 50)
-          .map((url) => nightjarGameRoute(url)?.address ?? url) : [],
+        url: typeof tab.url === "string" && isRestorableAddress(tab.url) ? tab.url : "",
+        stack: Array.isArray(tab.stack) ? tab.stack.filter((url) => typeof url === "string" && isRestorableAddress(url)).slice(0, 50) : [],
         index: Number.isInteger(tab.index) ? Math.min(Math.max(tab.index, -1), 49) : -1,
       }));
       state.activeId = state.tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : state.tabs[0].id;
@@ -310,10 +282,8 @@ function setLoading(loading) {
 
 function createTab(activate = true, initialUrl = "") {
   const tab = { id: crypto.randomUUID(), title: state.settings?.homepage === "blank" ? "Blank page" : "New tab", url: "", stack: [], index: -1 };
-  const gameRoute = initialUrl ? nightjarGameRoute(initialUrl) : null;
   const homepage = state.settings?.homepage;
   if (!initialUrl && homepage && !["home", "blank"].includes(homepage)) initialUrl = homepage;
-  if (gameRoute) tab.title = gameRoute.gameId === null ? "Games" : `Game ${gameRoute.gameId}`;
   state.tabs.push(tab);
   if (initialUrl) {
     tab.url = initialUrl;
@@ -328,7 +298,7 @@ function createTab(activate = true, initialUrl = "") {
   else if (!state.activeId) state.activeId = tab.id;
   saveLocalState();
   renderTabs();
-  if (initialUrl && activate && !gameRoute) void navigate(initialUrl, { replace: true, tab });
+  if (initialUrl && activate) void navigate(initialUrl, { replace: true, tab });
   return tab;
 }
 
@@ -368,9 +338,7 @@ async function prepareProxyShell() {
   try {
     const result = await api("/api/browser/grant", { method: "POST", body: {} });
     if (!/^https?:\/\/[^/]+$/.test(result.proxyOrigin)) throw new Error("The private browsing engine returned an invalid origin.");
-    if (!/^https?:\/\/[^/]+$/.test(result.gameOrigin)) throw new Error("The isolated game runtime returned an invalid origin.");
     state.proxyOrigin = result.proxyOrigin;
-    state.gameOrigin = result.gameOrigin;
     if (!/^[a-f0-9]{32}$/i.test(result.sessionId)) throw new Error("The Rammerhead engine returned an invalid session.");
     state.proxySessionId = result.sessionId;
     state.proxyReady = false;
@@ -392,9 +360,6 @@ window.addEventListener("message", (event) => {
       void api("/api/browser/grant", { method: "POST", body: {} }).then((result) => {
         if (!/^https?:\/\/[^/]+$/.test(result.proxyOrigin) || result.proxyOrigin !== state.proxyOrigin) {
           throw new Error("The private browsing engine returned an invalid origin.");
-        }
-        if (!/^https?:\/\/[^/]+$/.test(result.gameOrigin) || result.gameOrigin !== state.gameOrigin) {
-          throw new Error("The isolated game runtime returned an invalid origin.");
         }
         if (!/^[a-f0-9]{32}$/i.test(result.sessionId)) throw new Error("The Rammerhead engine returned an invalid session.");
         state.proxySessionId = result.sessionId;
@@ -477,7 +442,6 @@ async function syncBookmarkButton() {
 function selectTab(id) {
   const tab = state.tabs.find((item) => item.id === id);
   if (!tab) return;
-  closeGamePlayer();
   $("#youtube-frame").src = "about:blank";
   $("#youtube-player").hidden = true;
   $("#page-frame").hidden = false;
@@ -485,38 +449,8 @@ function selectTab(id) {
   renderTabs();
   $("#address").value = tab.url;
   $("#page-fallback").hidden = true;
-  const gameRoute = nightjarGameRoute(tab.url);
-  if (gameRoute) {
-    tab.title = gameRoute.gameId === null ? "Games" : `Game ${gameRoute.gameId}`;
-    renderTabs();
-    $("#home-surface").hidden = true;
-    $("#page-panel").hidden = true;
-    const allowed = state.account?.permissions.includes("games") && state.account.features.includes("games");
-    $("#games-surface").hidden = !allowed;
-    $("#open-regular").hidden = true;
-    if (!allowed) {
-      $("#home-surface").hidden = false;
-      setStatus("Games are not enabled for this account.");
-      toast("Games are not enabled for this account.");
-      saveLocalState();
-      return;
-    }
-    $("#games-catalog").hidden = gameRoute.gameId !== null;
-    $("#game-player").hidden = gameRoute.gameId === null;
-    setLoading(false);
-    setStatus(gameRoute.gameId === null ? "Games · loaded directly without the proxy" : `Loading Game ${gameRoute.gameId} directly…`);
-    saveLocalState();
-    if (gameRoute.gameId === null) {
-      if (state.games === null) void loadGamesCatalog();
-      else renderGamesCatalog();
-    } else {
-      loadGameById(gameRoute.gameId);
-    }
-    return;
-  }
   if (youtubeVideoId(tab.url)) {
     if (state.proxyReady) postProxy({ type: "nightjar:close", tabId: tab.id });
-    $("#games-surface").hidden = true;
     $("#page-panel").hidden = false;
     $("#page-frame").hidden = true;
     $("#youtube-player").hidden = false;
@@ -536,7 +470,6 @@ function selectTab(id) {
   $("#youtube-player").hidden = true;
   $("#youtube-frame").src = "about:blank";
   $("#page-frame").hidden = false;
-  $("#games-surface").hidden = true;
   if (tab.url) {
     $("#home-surface").hidden = true;
     $("#page-panel").hidden = false;
@@ -578,27 +511,6 @@ async function navigate(address, { replace = false, tab = activeTab() } = {}) {
   $("#home-query").blur();
   const candidateVideoUrl = possibleYoutubeVideoUrl(raw);
   if (candidateVideoUrl && showYoutubeVideo(tab, candidateVideoUrl, { replace })) return;
-  if (/^nightjar:/i.test(raw)) {
-    const gameRoute = nightjarGameRoute(raw);
-    if (!gameRoute) {
-      toast("That Nightjar page address is not supported.");
-      return;
-    }
-    if (replace && tab.index >= 0) tab.stack[tab.index] = gameRoute.address;
-    else {
-      tab.stack = tab.stack.slice(0, tab.index + 1);
-      tab.stack.push(gameRoute.address);
-      tab.index = tab.stack.length - 1;
-    }
-    tab.url = gameRoute.address;
-    tab.title = gameRoute.gameId === null ? "Games" : `Game ${gameRoute.gameId}`;
-    if (tab.id === state.activeId) selectTab(tab.id);
-    else {
-      renderTabs();
-      saveLocalState();
-    }
-    return;
-  }
   try {
     const result = await api(`/api/browser/resolve?q=${encodeURIComponent(raw)}`);
     const url = result.url;
@@ -697,8 +609,6 @@ function closeTab(id) {
 }
 
 function showHome() {
-  closeGamePlayer();
-  $("#games-surface").hidden = true;
   const homepage = state.settings.homepage;
   if (homepage === "home") {
     const tab = activeTab();
@@ -754,12 +664,6 @@ function applyAccountFeatures() {
   $("#settings-open").hidden = !permits("settings");
   $("#theme-toggle").hidden = !permits("settings");
   $("#bookmark-current").hidden = !permits("bookmarks");
-  $("#games-open").hidden = !permits("games");
-  if (!permits("games") && !$("#games-surface").hidden) {
-    closeGamePlayer();
-    $("#games-surface").hidden = true;
-    $("#home-surface").hidden = false;
-  }
   $("#admin-link").hidden = state.account?.rank !== "owner";
 }
 
@@ -896,10 +800,10 @@ function renderQuickLinks() {
 function renderProjectAreas() {
   const root = $("#project-area-list");
   if (!state.projectAreas.length) {
-    root.innerHTML = '<p class="project-area-empty">No project areas yet. Add one for your Proxy, games, or another project.</p>';
+    root.innerHTML = '<p class="project-area-empty">No project areas yet. Add one for your Proxy or another project.</p>';
     return;
   }
-  root.innerHTML = state.projectAreas.map((area) => `<article class="project-area-item"><div class="project-area-icon">${area.kind === "games" ? svg("games", 16) : svg("external", 16)}</div><div class="project-area-copy"><strong>${escapeHtml(area.label)}</strong><span>${escapeHtml(area.kind)} · private to your account</span></div><div class="project-area-actions"><button class="text-button" type="button" data-edit-project-area="${area.id}">Rename</button><button class="text-button danger-text" type="button" data-delete-project-area="${area.id}">Remove</button></div></article>`).join("");
+  root.innerHTML = state.projectAreas.map((area) => `<article class="project-area-item"><div class="project-area-icon">${svg("external", 16)}</div><div class="project-area-copy"><strong>${escapeHtml(area.label)}</strong><span>${escapeHtml(area.kind)} · private to your account</span></div><div class="project-area-actions"><button class="text-button" type="button" data-edit-project-area="${area.id}">Rename</button><button class="text-button danger-text" type="button" data-delete-project-area="${area.id}">Remove</button></div></article>`).join("");
   $$("[data-edit-project-area]", root).forEach((button) => button.addEventListener("click", () => {
     const area = state.projectAreas.find((item) => item.id === button.dataset.editProjectArea);
     if (area) openProjectAreaDialog(area);
@@ -922,14 +826,14 @@ function openProjectAreaDialog(area = null) {
   openDialog({
     title: area ? "Edit project area" : "Add project area",
     subtitle: "Only you can view and manage areas belonging to your account.",
-    content: `<form id="project-area-form" class="settings-grid"><label class="form-field"><span class="field-label">Area type</span><select class="field-select" name="kind"><option value="proxy">Proxy</option><option value="games">Games</option><option value="custom">Custom project</option></select></label><label class="form-field"><span class="field-label">Project name</span><input class="field-input" name="name" maxlength="50" required value="${escapeHtml(name)}"></label></form>`,
+    content: `<form id="project-area-form" class="settings-grid"><label class="form-field"><span class="field-label">Area type</span><select class="field-select" name="kind"><option value="proxy">Proxy</option><option value="custom">Custom project</option></select></label><label class="form-field"><span class="field-label">Project name</span><input class="field-input" name="name" maxlength="50" required value="${escapeHtml(name)}"></label></form>`,
     footer: `<span class="muted" style="font-size:9px">Displayed as ${escapeHtml(state.account.label)}'s [project name].</span><div class="dialog-footer-right"><button class="secondary-button" data-close-dialog type="button">Cancel</button><button id="save-project-area" class="primary-button" type="button">Save area</button></div>`,
   });
   const form = $("#project-area-form");
   form.elements.kind.value = area?.kind ?? "proxy";
   form.elements.kind.addEventListener("change", () => {
-    if (!area || ["Proxy", "games"].includes(form.elements.name.value)) {
-      form.elements.name.value = form.elements.kind.value === "proxy" ? "Proxy" : form.elements.kind.value === "games" ? "games" : "";
+    if (!area || form.elements.name.value === "Proxy") {
+      form.elements.name.value = form.elements.kind.value === "proxy" ? "Proxy" : "";
     }
   });
   $("[data-close-dialog]").addEventListener("click", closeDialog);
@@ -979,8 +883,6 @@ function openDialog({ title, subtitle = "", content = "", footer = "", wide = fa
 
 function closeDialog() {
   const root = $("#overlay-root");
-  clearInterval(state.gameTimer);
-  state.gameTimer = 0;
   clearInterval(state.social.refreshTimer);
   state.social.refreshTimer = 0;
   if (root._onClose) root._onClose();
@@ -1400,7 +1302,6 @@ function openCommandPalette() {
     { label: "New tab", detail: "Open a fresh browser tab", shortcut: "Ctrl+T", run: () => $("#new-tab").click() },
     { label: "Focus address bar", detail: "Search or enter a website address", shortcut: "Ctrl+L", run: () => { $("#address").focus(); $("#address").select(); } },
     { label: "Home", detail: "Return to your Nightjar start page", run: () => $("#brand-home").click() },
-    { label: "Games", detail: "Browse the games catalog", run: () => $("#games-open").click() },
     { label: "Music player", detail: "Search and play free music", run: () => $("#music-open").click() },
     { label: "Bookmarks", detail: "Open your saved pages", run: () => $("#bookmarks-open").click(), allowed: !$("#bookmarks-open").hidden },
     { label: "History", detail: "Review pages opened in Nightjar", shortcut: "Ctrl+Shift+H", run: () => $("#history-open").click(), allowed: !$("#history-open").hidden },
@@ -1463,7 +1364,6 @@ function openHelp() {
     <section class="help-card"><span class="help-card-kicker">MAKE IT YOURS</span><h3>Appearance and comfort</h3><p>Choose <strong>dark</strong>, <strong>light</strong>, or <strong>system</strong> appearance from the moon/sun button or Settings. Set an accent color, interface density, homepage, and search provider in Settings.</p><p>The animated cursor automatically gives way to your native cursor for reduced-motion preferences, touch input, and text entry. Open the music note in the toolbar to search free, licensed tracks; playback continues while you browse.</p></section>
     <section class="help-card help-shortcuts"><span class="help-card-kicker">KEYBOARD SHORTCUTS</span><h3>Move around faster</h3><div class="help-shortcut-list">${shortcuts.map(([label, keys]) => `<div class="help-shortcut"><span>${escapeHtml(label)}</span><kbd>${escapeHtml(keys)}</kbd></div>`).join("")}</div></section>
     <section class="help-card"><span class="help-card-kicker">PRIVACY & LIMITS</span><h3>What this browser can do</h3><p>Websites open through Nightjar's separate-origin Rammerhead browsing engine. Destinations are limited to public HTTP(S) sites on ports 80 and 443. Some sites may still be incompatible; use <strong>Open in a regular tab</strong> when needed.</p><p>Downloads belong to the host browser. This web app does not control your device or regular browser. Desktop sharing or input requires a separately installed companion and local approval; an owner password alone cannot activate it.</p></section>
-    <section class="help-card"><span class="help-card-kicker">GAMES</span><h3>Pick a game and play</h3><p>Open Games to browse the live catalog. Selected games are fetched directly and run in an isolated player without Rammerhead. Quick Math is also available; its best score stays in this browser profile.</p></section>
     <section class="help-card help-contact"><span class="help-card-kicker">SUPPORT & IDEAS</span><h3>Help us make Nightjar better</h3><p>Send a private support request or feature suggestion to the owner. It is stored in this workspace for owner review and is not sent to an external service.</p>${canSendFeedback ? '<div class="fallback-actions"><button id="help-support" class="secondary-button" type="button">Contact support</button><button id="help-suggest" class="primary-button" type="button">Share an idea</button></div>' : '<p class="muted">Support requests are not enabled for this account. Ask the owner for access.</p>'}</section>
     <section class="help-card"><span class="help-card-kicker">INVITATION PRIVACY</span><h3>One-time sign-in</h3><p>An invitation is redeemed once. After that, the browser uses a server-validated, HttpOnly cookie session, so refreshing does not need the invitation again. A token remains a bearer credential until first redemption—keep it private and share it only with its intended person.</p></section>
   </div>`;
@@ -1504,27 +1404,6 @@ function openFeedback(kind) {
       button.disabled = false;
     }
   });
-}
-
-function newMathQuestion() {
-  const operations = ["+", "−", "×", "÷"];
-  const operation = operations[Math.floor(Math.random() * operations.length)];
-  let left = Math.floor(Math.random() * 18) + 3;
-  let right = Math.floor(Math.random() * 12) + 2;
-  let answer;
-  if (operation === "+") answer = left + right;
-  else if (operation === "−") {
-    if (left < right) [left, right] = [right, left];
-    answer = left - right;
-  } else if (operation === "×") {
-    left = Math.floor(Math.random() * 10) + 2;
-    right = Math.floor(Math.random() * 10) + 2;
-    answer = left * right;
-  } else {
-    answer = left;
-    left *= right;
-  }
-  return { prompt: `${left} ${operation} ${right}`, answer };
 }
 
 const MUSIC_API = "https://commons.wikimedia.org/w/api.php";
@@ -1687,234 +1566,6 @@ musicAudio.addEventListener("ended", advanceMusicTrack);
 musicAudio.addEventListener("timeupdate", updateMusicProgress);
 musicAudio.addEventListener("error", () => { if (state.music.current) toast("This audio file is unavailable. Try the next track."); });
 
-function openGames() {
-  if (!state.account?.permissions.includes("games") || !state.account.features.includes("games")) {
-    toast("Games are not enabled for this account.");
-    return;
-  }
-  createTab(true, "nightjar://games");
-}
-
-function isHttpsGameUrl(value) {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-async function loadGamesCatalog() {
-  state.gamesFetchAbort?.abort();
-  const fetchAbortController = new AbortController();
-  state.gamesFetchAbort = fetchAbortController;
-  $("#games-status").textContent = "Loading the game list…";
-  $("#games-grid").replaceChildren();
-  try {
-    const linksResponse = await fetch(GAMES_LINKS_URL, { signal: fetchAbortController.signal });
-    if (!linksResponse.ok) throw new Error(`The game list service returned HTTP ${linksResponse.status}.`);
-    const linkValue = (await linksResponse.text()).trim();
-    const linkAddress = linkValue.startsWith('"') ? JSON.parse(linkValue) : linkValue;
-    const targetUrl = isHttpsGameUrl(linkAddress);
-    if (!targetUrl) throw new Error("The game list service did not return a valid HTTPS catalog URL.");
-
-    const response = await fetch(targetUrl, { signal: fetchAbortController.signal });
-    if (!response.ok) throw new Error(`The game catalog returned HTTP ${response.status}.`);
-    const catalog = await response.json();
-    if (!catalog || !Array.isArray(catalog.games)) throw new Error("The game catalog has an unsupported format.");
-    if (state.gamesFetchAbort !== fetchAbortController) return;
-    state.games = catalog.games
-      .filter((game) => game && (typeof game.id === "number" || typeof game.id === "string"))
-      .map((game) => ({ id: String(game.id), cover: isHttpsGameUrl(game.cover), url: isHttpsGameUrl(game.url) }))
-      .filter((game) => game.cover && game.url);
-    state.gamesVisibleCount = GAMES_PAGE_SIZE;
-    renderGamesCatalog();
-    const gameRoute = nightjarGameRoute(activeTab()?.url ?? "");
-    if (gameRoute?.gameId !== null && gameRoute?.gameId !== undefined) launchGameRoute(gameRoute.gameId);
-  } catch (error) {
-    if (error.name === "AbortError") return;
-    $("#games-status").textContent = `Could not load games: ${error.message}`;
-    $("#games-grid").replaceChildren();
-    $("#games-load-more").hidden = true;
-    toast(error.message);
-  } finally {
-    if (state.gamesFetchAbort === fetchAbortController) state.gamesFetchAbort = null;
-  }
-}
-
-function renderGamesCatalog() {
-  const games = state.games ?? [];
-  const query = $("#games-search").value.trim().toLowerCase();
-  const filtered = games
-    .map((game, index) => ({ game, index }))
-    .filter(({ game }) => `game ${game.id}`.toLowerCase().includes(query));
-  const visible = filtered.slice(0, state.gamesVisibleCount);
-  const grid = $("#games-grid");
-  grid.replaceChildren();
-  for (const { game, index } of visible) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "game-catalog-card";
-    card.dataset.gameIndex = String(index);
-    const cover = document.createElement("img");
-    cover.src = game.cover;
-    cover.alt = "";
-    cover.loading = "lazy";
-    cover.referrerPolicy = "no-referrer";
-    const label = document.createElement("span");
-    label.textContent = `Game ${game.id}`;
-    card.append(cover, label);
-    grid.append(card);
-  }
-  $("#games-status").textContent = games.length
-    ? `Showing ${visible.length} of ${filtered.length} matching games · ${games.length} total`
-    : "No games are available right now.";
-  $("#games-load-more").hidden = visible.length >= filtered.length;
-}
-
-function closeGamePlayer() {
-  state.gameFetchAbort?.abort();
-  state.gameFetchAbort = null;
-  state.activeGame = null;
-  const player = $("#game-player");
-  if (!player) return;
-  player.hidden = true;
-  $("#game-frame").src = "about:blank";
-}
-
-async function playGame(game) {
-  closeGamePlayer();
-  state.activeGame = game;
-  const fetchAbortController = new AbortController();
-  state.gameFetchAbort = fetchAbortController;
-  const player = $("#game-player");
-  const frame = $("#game-frame");
-  $("#game-player-title").textContent = `Game ${game.id}`;
-  player.hidden = false;
-  $("#games-status").textContent = `Loading Game ${game.id} directly…`;
-  try {
-    if (!state.gameOrigin) {
-      const config = await api("/api/browser/config");
-      if (!/^https?:\/\/[^/]+$/.test(config.gameOrigin)) throw new Error("The isolated game runtime returned an invalid origin.");
-      state.gameOrigin = config.gameOrigin;
-    }
-    if (state.gameFetchAbort !== fetchAbortController) return;
-    const targetUrl = isHttpsGameUrl(game.url);
-    if (!targetUrl) throw new Error("This game has an invalid HTTPS address.");
-    const response = await fetch(targetUrl, { signal: fetchAbortController.signal });
-    if (!response.ok) throw new Error(`The game returned HTTP ${response.status}.`);
-    let html = await response.text();
-    if (state.gameFetchAbort !== fetchAbortController) return;
-    frame.addEventListener("load", () => {
-      if (state.gameFetchAbort !== fetchAbortController || !frame.contentWindow) return;
-      frame.contentWindow.postMessage({ source: "nightjar-game-content", targetUrl, html }, "*");
-      const message = `Playing Game ${game.id} · loaded directly without the proxy`;
-      $("#games-status").textContent = message;
-      setStatus(message);
-    }, { once: true });
-    const playerUrl = new URL("/games-player.html", state.gameOrigin);
-    playerUrl.searchParams.set("appOrigin", location.origin);
-    playerUrl.searchParams.set("run", crypto.randomUUID());
-    frame.src = playerUrl.href;
-  } catch (error) {
-    if (state.gameFetchAbort !== fetchAbortController) return;
-    state.gameFetchAbort = null;
-    if (error.name === "AbortError") return;
-    $("#game-player-title").textContent = `Could not load Game ${game.id}: ${error.message}`;
-    setStatus(`Could not load Game ${game.id}`);
-    toast(error.message);
-  }
-}
-
-function launchGameRoute(gameId) {
-  const game = state.games?.find((item) => item.id === gameId);
-  if (!game) {
-    $("#game-player-title").textContent = `Game ${gameId} is not in the current catalog.`;
-    $("#games-status").textContent = `Could not find Game ${gameId}.`;
-    $("#game-player").hidden = false;
-    return;
-  }
-  void playGame(game);
-}
-
-function loadGameById(gameId) {
-  $("#game-player").hidden = false;
-  $("#game-player-title").textContent = `Loading Game ${gameId}…`;
-  if (state.games === null) {
-    void loadGamesCatalog();
-    return;
-  }
-  launchGameRoute(gameId);
-}
-
-function openQuickMathGame() {
-  if (!state.account?.permissions.includes("games") || !state.account.features.includes("games")) {
-    toast("Math games are not enabled for this account.");
-    return;
-  }
-  const bestKey = getStorageKey("math-best");
-  let best = 0;
-  try { best = Number(localStorage.getItem(bestKey) ?? 0); } catch {}
-  const renderGame = () => {
-    const game = state.game;
-    const card = $("#math-game");
-    if (!card) return;
-    if (game.finished) {
-      card.innerHTML = `<div class="game-result"><span class="game-kicker">ROUND COMPLETE</span><strong>${game.score}</strong><span>correct answers</span><p>${game.score > best ? "A new personal best — nicely played." : `Personal best: ${best}`}</p><button id="math-replay" class="primary-button" type="button">Play again</button></div>`;
-      $("#math-replay").addEventListener("click", openQuickMathGame);
-      return;
-    }
-    card.innerHTML = `<div class="game-score-row"><span>Score <strong>${game.score}</strong></span><span>Streak <strong>${game.streak}</strong></span><span>Time <strong>${game.seconds}s</strong></span></div><div class="math-question">${escapeHtml(game.question.prompt)} <span>=</span> ?</div><form id="math-answer-form" class="math-answer-form"><input id="math-answer" type="number" inputmode="numeric" aria-label="Your answer" autocomplete="off" required autofocus><button class="primary-button" type="submit">Check <span>↵</span></button></form><p id="math-feedback" class="game-feedback" aria-live="polite">Keep your streak going.</p><div class="game-best">Personal best <strong>${best}</strong></div>`;
-    $("#math-answer-form").addEventListener("submit", (event) => {
-      event.preventDefault();
-      const answer = Number($("#math-answer").value);
-      if (answer === game.question.answer) {
-        game.score += 1;
-        game.streak += 1;
-        const feedback = $("#math-feedback");
-        if (feedback) feedback.textContent = "Correct — next one!";
-      } else {
-        game.streak = 0;
-        const feedback = $("#math-feedback");
-        if (feedback) feedback.textContent = "Not quite — keep going!";
-      }
-      if (game.score > best) {
-        best = game.score;
-        try { localStorage.setItem(bestKey, String(best)); } catch {}
-      }
-      game.question = newMathQuestion();
-      renderGame();
-      $("#math-answer")?.focus();
-    });
-  };
-  openDialog({
-    title: "Quick Math",
-    subtitle: "A private 60-second arithmetic sprint.",
-    content: '<section id="math-game" class="math-game" aria-label="Math game"></section>',
-    footer: '<span class="muted" style="font-size:9px">No account data is sent or stored.</span><div class="dialog-footer-right"><button id="end-math" class="secondary-button" type="button">End round</button></div>',
-    onClose: () => { state.game = null; },
-  });
-  state.game = { score: 0, streak: 0, seconds: 60, question: newMathQuestion(), finished: false };
-  $("#end-math").addEventListener("click", () => {
-    if (state.game) state.game.finished = true;
-    clearInterval(state.gameTimer);
-    renderGame();
-  });
-  renderGame();
-  state.gameTimer = setInterval(() => {
-    if (!state.game || state.game.finished) return;
-    state.game.seconds -= 1;
-    if (state.game.seconds <= 0) {
-      state.game.finished = true;
-      clearInterval(state.gameTimer);
-      state.gameTimer = 0;
-    }
-    renderGame();
-  }, 1000);
-  $("#math-answer")?.focus();
-}
-
 async function cycleTheme() {
   if (!state.account.permissions.includes("settings") || !state.account.features.includes("settings")) return;
   const nextTheme = { dark: "light", light: "system", system: "dark" }[state.settings.theme] ?? "light";
@@ -2007,19 +1658,15 @@ async function signOut(callServer = true) {
     }
   }
   if (clear && state.account) localStorage.removeItem(getStorageKey("tabs"));
-  state.gamesFetchAbort?.abort();
   musicAudio.pause();
   musicAudio.removeAttribute("src");
   musicAudio.load();
   state.music = { results: [], queue: [], currentIndex: -1, current: null, searchAbort: null };
   renderMusicDock();
-  closeGamePlayer();
-  $("#games-surface").hidden = true;
   if (state.proxyReady) postProxy({ type: "nightjar:shutdown" });
   state.proxyReady = false;
   state.proxySessionId = "";
   state.proxyOrigin = "";
-  state.gameOrigin = "";
   $("#page-frame").src = "about:blank";
   closeDialog();
   state.account = null;
@@ -2119,30 +1766,8 @@ $("#downloads-open").addEventListener("click", openDownloads);
 $("#settings-open").addEventListener("click", openSettings);
 $("#theme-toggle").addEventListener("click", () => void cycleTheme());
 $("#help-open").addEventListener("click", openHelp);
-$("#games-open").addEventListener("click", openGames);
 $("#music-open").addEventListener("click", openMusicPlayer);
-$("#home-games").addEventListener("click", openGames);
 $("#home-social").addEventListener("click", openSocial);
-$("#games-home").addEventListener("click", showHome);
-$("#quick-math-launch").addEventListener("click", openQuickMathGame);
-$("#games-search").addEventListener("input", () => {
-  state.gamesVisibleCount = GAMES_PAGE_SIZE;
-  renderGamesCatalog();
-});
-$("#games-load-more").addEventListener("click", () => {
-  state.gamesVisibleCount += GAMES_PAGE_SIZE;
-  renderGamesCatalog();
-});
-$("#games-grid").addEventListener("click", (event) => {
-  const card = event.target.closest("[data-game-index]");
-  if (!card) return;
-  const game = state.games?.[Number(card.dataset.gameIndex)];
-  if (game) createTab(true, `nightjar://games/${encodeURIComponent(game.id)}`);
-});
-$("#game-player-back").addEventListener("click", () => void navigate("nightjar://games"));
-$("#game-player-reload").addEventListener("click", () => {
-  if (state.activeGame) void playGame(state.activeGame);
-});
 $("#project-area-create").addEventListener("click", () => openProjectAreaDialog());
 $("#signout").addEventListener("click", () => {
   if (confirm("Sign out of this private workspace?")) void signOut(true);

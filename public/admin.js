@@ -180,8 +180,8 @@ function renderAccounts() {
 function editAccount(id) {
   const account = state.accounts.find((item) => item.id === id);
   if (!account || account.revokedAt) return;
-  const permissions = ["bookmarks", "history", "settings", "games", "support"];
-  const features = ["bookmarks", "history", "settings", "games", "support"];
+  const permissions = ["bookmarks", "history", "settings", "support"];
+  const features = ["bookmarks", "history", "settings", "support"];
   const savedRank = state.ranks.some((rank) => rank.id === account.rank)
     ? ""
     : `<option value="${esc(account.rank)}" selected>Saved permissions (${esc(account.rank)})</option>`;
@@ -192,8 +192,8 @@ function editAccount(id) {
     content: `<form id="account-form" class="admin-invite-form">
       <label class="form-field wide-field"><span class="field-label">Account label</span><input class="field-input" name="label" maxlength="80" required value="${esc(account.label)}"></label>
       <label class="form-field wide-field"><span class="field-label">Access rank</span><select class="field-select" name="rank">${savedRank}${state.ranks.map((rank) => `<option value="${esc(rank.id)}" ${rank.id === account.rank ? "selected" : ""}>${esc(rank.label)}</option>`).join("")}</select></label>
-      <div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}" ${account.permissions.includes(item) ? "checked" : ""}>${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
-      <div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}" ${account.features.includes(item) ? "checked" : ""}>${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
+      <div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}" ${account.permissions.includes(item) ? "checked" : ""}>${item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
+      <div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}" ${account.features.includes(item) ? "checked" : ""}>${item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div>
       <label class="form-field"><span class="field-label">Theme</span><select class="field-select" name="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
       <label class="form-field"><span class="field-label">Accent color</span><input class="field-input" name="accent" type="color"></label>
       <label class="form-field"><span class="field-label">Interface density</span><select class="field-select" name="density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
@@ -592,12 +592,12 @@ function setPanel(name) {
 }
 
 function createRankDialog() {
-  const permissions = ["bookmarks", "history", "settings", "games", "support"];
-  const features = ["bookmarks", "history", "settings", "games", "support"];
+  const permissions = ["bookmarks", "history", "settings", "support"];
+  const features = ["bookmarks", "history", "settings", "support"];
   openDialog({
     title: "Create access rank",
     description: "Ranks are reusable permission presets for new invitations.",
-    content: `<form id="rank-form" class="admin-invite-form"><label class="form-field wide-field"><span class="field-label">Rank name</span><input class="field-input" name="label" maxlength="40" required placeholder="e.g. Study group"></label><div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}">${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div><div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}">${item === "games" ? "Math games" : item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div></form>`,
+    content: `<form id="rank-form" class="admin-invite-form"><label class="form-field wide-field"><span class="field-label">Rank name</span><input class="field-input" name="label" maxlength="40" required placeholder="e.g. Study group"></label><div class="form-field wide-field"><span class="subsection-label">Permissions</span><div class="check-grid"><label class="check-option"><input type="checkbox" name="permission" value="browse" checked disabled> Browse (required)</label>${permissions.map((item) => `<label class="check-option"><input type="checkbox" name="permission" value="${item}">${item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div><div class="form-field wide-field"><span class="subsection-label">Enabled features</span><div class="check-grid">${features.map((item) => `<label class="check-option"><input type="checkbox" name="feature" value="${item}">${item === "support" ? "Support & suggestions" : item[0].toUpperCase() + item.slice(1)}</label>`).join("")}</div></div></form>`,
     footer: '<span class="muted" style="font-size:9px">Ranks cannot grant owner or desktop access.</span><div class="dialog-footer-right"><button class="secondary-button" data-close-dialog type="button">Cancel</button><button id="save-rank" class="primary-button" type="button">Save rank</button></div>',
   });
   $("[data-close-dialog]").addEventListener("click", closeDialog);
@@ -645,14 +645,12 @@ function inviteForm() {
       <label class="check-option"><input type="checkbox" name="permission" value="bookmarks" checked> Bookmarks</label>
       <label class="check-option"><input type="checkbox" name="permission" value="history" checked> History</label>
       <label class="check-option"><input type="checkbox" name="permission" value="settings" checked> Settings</label>
-      <label class="check-option"><input type="checkbox" name="permission" value="games" checked> Math games</label>
       <label class="check-option"><input type="checkbox" name="permission" value="support" checked> Support and suggestions</label>
     </div></div>
     <div class="form-field wide-field"><span class="subsection-label">Account features</span><div class="check-grid">
       <label class="check-option"><input type="checkbox" name="feature" value="bookmarks" checked> Bookmarks</label>
       <label class="check-option"><input type="checkbox" name="feature" value="history" checked> History</label>
       <label class="check-option"><input type="checkbox" name="feature" value="settings" checked> Settings</label>
-      <label class="check-option"><input type="checkbox" name="feature" value="games" checked> Math games</label>
       <label class="check-option"><input type="checkbox" name="feature" value="support" checked> Support and suggestions</label>
     </div></div>
     <div class="form-field"><span class="field-label">Theme</span><select class="field-select" name="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow system</option></select></div>
@@ -707,10 +705,10 @@ function createInviteDialog(friendMode = false) {
     form.elements.suppressReferrer.checked = settings.privacy?.suppressReferrer ?? true;
     form.elements.clearOnExit.checked = settings.privacy?.clearOnExit ?? false;
     $$('input[name="permission"]', form).forEach((input) => {
-      input.checked = input.value === "browse" || (account?.permissions ?? ["browse", "bookmarks", "history", "settings", "games", "support"]).includes(input.value);
+      input.checked = input.value === "browse" || (account?.permissions ?? ["browse", "bookmarks", "history", "settings", "support"]).includes(input.value);
     });
     $$('input[name="feature"]', form).forEach((input) => {
-      input.checked = (account?.features ?? ["bookmarks", "history", "settings", "games", "support"]).includes(input.value);
+      input.checked = (account?.features ?? ["bookmarks", "history", "settings", "support"]).includes(input.value);
     });
   });
   form.elements.rank.addEventListener("change", () => {
