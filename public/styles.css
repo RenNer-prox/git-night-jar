@@ -483,3 +483,20 @@ body[data-native-cursor="true"] .cursor-orb, body[data-custom-cursor="false"] .c
 #cursor-preview-shape[data-color="white"] { border-color: #fff; background-color: #ffffff22; }
 #cursor-preview-shape[data-color="black"] { border-color: #111; background-color: #11111122; }
 @media (max-width: 560px) { .cursor-settings-options { grid-template-columns: 1fr; } .cursor-trail-toggle { grid-column: auto; } }
+
+.command-palette { display: grid; gap: 12px; }
+.command-search { height: 43px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--muted); }
+.command-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.command-search > span { font-size: 20px; line-height: 1; }
+.command-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: inherit; font-size: 12px; }
+.command-list { display: grid; gap: 4px; max-height: min(48vh, 390px); overflow: auto; }
+.command-option { width: 100%; min-height: 53px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
+.command-option:hover, .command-option.active { border-color: var(--border); background: var(--surface-hover); }
+.command-option.active { border-color: var(--accent-line); background: var(--accent-soft); }
+.command-option-copy { min-width: 0; display: grid; gap: 4px; }
+.command-option-copy strong { font-size: 11px; font-weight: 620; }
+.command-option-copy small { color: var(--muted); font-size: 9px; }
+.command-option kbd, .command-hint kbd { flex: 0 0 auto; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); background: var(--surface-quiet); font: inherit; font-size: 9px; }
+.command-empty { margin: 0; padding: 22px 10px; color: var(--muted); text-align: center; font-size: 11px; }
+.command-hint { display: flex; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 9px; }
+.command-hint kbd { margin-left: auto; }

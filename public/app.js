@@ -1391,9 +1391,58 @@ function openSettings() {
   });
 }
 
+function openCommandPalette() {
+  const commands = [
+    { label: "New tab", detail: "Open a fresh browser tab", shortcut: "Ctrl+T", run: () => $("#new-tab").click() },
+    { label: "Focus address bar", detail: "Search or enter a website address", shortcut: "Ctrl+L", run: () => { $("#address").focus(); $("#address").select(); } },
+    { label: "Home", detail: "Return to your Nightjar start page", run: () => $("#brand-home").click() },
+    { label: "Games", detail: "Browse the games catalog", run: () => $("#games-open").click() },
+    { label: "Bookmarks", detail: "Open your saved pages", run: () => $("#bookmarks-open").click(), allowed: !$("#bookmarks-open").hidden },
+    { label: "History", detail: "Review pages opened in Nightjar", shortcut: "Ctrl+Shift+H", run: () => $("#history-open").click(), allowed: !$("#history-open").hidden },
+    { label: "Downloads", detail: "View browser downloads", run: () => $("#downloads-open").click() },
+    { label: "Friends & chat", detail: "Open your Nightjar social space", run: () => $("#home-social").click() },
+    { label: "Settings", detail: "Customize your workspace", run: () => $("#settings-open").click(), allowed: !$("#settings-open").hidden },
+    { label: "Help & shortcuts", detail: "Read the Nightjar quick guide", run: () => $("#help-open").click() },
+  ];
+  if (!$("#admin-link").hidden) commands.push({ label: "Owner administration", detail: "Open the private owner dashboard", run: () => { location.href = $("#admin-link").href; } });
+  const available = commands.filter((command) => command.allowed !== false);
+  let visible = available;
+  let active = 0;
+  const content = `<div class="command-palette"><label class="command-search"><span aria-hidden="true">⌕</span><input id="command-palette-input" type="search" autocomplete="off" placeholder="Search commands…" aria-label="Search commands" aria-controls="command-palette-list"></label><div id="command-palette-list" class="command-list" role="listbox" aria-label="Commands"></div><div class="command-hint"><span>↑ ↓ to navigate</span><span>Enter to select</span><kbd>Esc</kbd></div></div>`;
+  openDialog({ title: "Quick actions", subtitle: "Jump anywhere in Nightjar.", content });
+  const input = $("#command-palette-input");
+  const list = $("#command-palette-list");
+  const render = () => {
+    const query = input.value.trim().toLowerCase();
+    visible = available.filter((command) => `${command.label} ${command.detail}`.toLowerCase().includes(query));
+    active = Math.min(active, Math.max(0, visible.length - 1));
+    list.innerHTML = visible.length ? visible.map((command, index) => `<button class="command-option${index === active ? " active" : ""}" type="button" role="option" aria-selected="${index === active}" data-command-index="${index}"><span class="command-option-copy"><strong>${escapeHtml(command.label)}</strong><small>${escapeHtml(command.detail)}</small></span>${command.shortcut ? `<kbd>${escapeHtml(command.shortcut)}</kbd>` : ""}</button>`).join("") : `<p class="command-empty">No matching commands.</p>`;
+  };
+  input.addEventListener("input", () => { active = 0; render(); });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      active = visible.length ? (active + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length : 0;
+      render();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const command = visible[active];
+      if (command) { closeDialog(); command.run(); }
+    }
+  });
+  list.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-command-index]");
+    const command = option && visible[Number(option.dataset.commandIndex)];
+    if (command) { closeDialog(); command.run(); }
+  });
+  render();
+  input.focus();
+}
+
 function openHelp() {
   const canSendFeedback = state.account.permissions.includes("support") && state.account.features.includes("support");
   const shortcuts = [
+    ["Open quick actions", "Ctrl / ⌘ + K"],
     ["Focus address bar", "Ctrl / ⌘ + L"],
     ["Open a new tab", "Ctrl / ⌘ + T"],
     ["Close current tab", "Ctrl / ⌘ + W"],
@@ -2004,7 +2053,11 @@ document.addEventListener("keydown", (event) => {
   if ($("#signin").hidden === false || !state.account) return;
   const mod = event.ctrlKey || event.metaKey;
   const focusedText = event.target instanceof Element && event.target.closest("input,textarea,[contenteditable=true]");
-  if (mod && event.key.toLowerCase() === "l") {
+  if (mod && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (!$("#overlay-root").hasChildNodes()) openCommandPalette();
+    else closeDialog();
+  } else if (mod && event.key.toLowerCase() === "l") {
     event.preventDefault();
     $("#address").focus();
     $("#address").select();
