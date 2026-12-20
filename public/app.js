@@ -85,7 +85,11 @@ const state = {
   gamesVisibleCount: 60,
   gameTimer: 0,
   game: null,
+  music: { results: [], queue: [], currentIndex: -1, current: null, searchAbort: null },
 };
+const musicAudio = new Audio();
+musicAudio.preload = "none";
+musicAudio.volume = 0.7;
 const GAMES_LINKS_URL = "https://api.bearstool.com/gamelinks";
 const GAMES_PAGE_SIZE = 60;
 state.apiToken = "";
@@ -1397,6 +1401,7 @@ function openCommandPalette() {
     { label: "Focus address bar", detail: "Search or enter a website address", shortcut: "Ctrl+L", run: () => { $("#address").focus(); $("#address").select(); } },
     { label: "Home", detail: "Return to your Nightjar start page", run: () => $("#brand-home").click() },
     { label: "Games", detail: "Browse the games catalog", run: () => $("#games-open").click() },
+    { label: "Music player", detail: "Search and play free music", run: () => $("#music-open").click() },
     { label: "Bookmarks", detail: "Open your saved pages", run: () => $("#bookmarks-open").click(), allowed: !$("#bookmarks-open").hidden },
     { label: "History", detail: "Review pages opened in Nightjar", shortcut: "Ctrl+Shift+H", run: () => $("#history-open").click(), allowed: !$("#history-open").hidden },
     { label: "Downloads", detail: "View browser downloads", run: () => $("#downloads-open").click() },
@@ -1455,7 +1460,7 @@ function openHelp() {
   ];
   const content = `<div class="help-layout">
     <section class="help-card"><span class="help-card-kicker">QUICK START</span><h3>Your workspace, at a glance</h3><p>Type a web address or search in the top bar. Use <strong>+</strong> to open a tab, the bookmark icon to save a page, and the toolbar to find your history and settings.</p><p>Right-click the workspace or a tab for handy actions. Your tabs are saved in this browser on this device; bookmarks, history, and preferences are linked to your account.</p></section>
-    <section class="help-card"><span class="help-card-kicker">MAKE IT YOURS</span><h3>Appearance and comfort</h3><p>Choose <strong>dark</strong>, <strong>light</strong>, or <strong>system</strong> appearance from the moon/sun button or Settings. Set an accent color, interface density, homepage, and search provider in Settings.</p><p>The animated cursor automatically gives way to your native cursor for reduced-motion preferences, touch input, and text entry.</p></section>
+    <section class="help-card"><span class="help-card-kicker">MAKE IT YOURS</span><h3>Appearance and comfort</h3><p>Choose <strong>dark</strong>, <strong>light</strong>, or <strong>system</strong> appearance from the moon/sun button or Settings. Set an accent color, interface density, homepage, and search provider in Settings.</p><p>The animated cursor automatically gives way to your native cursor for reduced-motion preferences, touch input, and text entry. Open the music note in the toolbar to search free, licensed tracks; playback continues while you browse.</p></section>
     <section class="help-card help-shortcuts"><span class="help-card-kicker">KEYBOARD SHORTCUTS</span><h3>Move around faster</h3><div class="help-shortcut-list">${shortcuts.map(([label, keys]) => `<div class="help-shortcut"><span>${escapeHtml(label)}</span><kbd>${escapeHtml(keys)}</kbd></div>`).join("")}</div></section>
     <section class="help-card"><span class="help-card-kicker">PRIVACY & LIMITS</span><h3>What this browser can do</h3><p>Websites open through Nightjar's separate-origin Rammerhead browsing engine. Destinations are limited to public HTTP(S) sites on ports 80 and 443. Some sites may still be incompatible; use <strong>Open in a regular tab</strong> when needed.</p><p>Downloads belong to the host browser. This web app does not control your device or regular browser. Desktop sharing or input requires a separately installed companion and local approval; an owner password alone cannot activate it.</p></section>
     <section class="help-card"><span class="help-card-kicker">GAMES</span><h3>Pick a game and play</h3><p>Open Games to browse the live catalog. Selected games are fetched directly and run in an isolated player without Rammerhead. Quick Math is also available; its best score stays in this browser profile.</p></section>
@@ -1521,6 +1526,166 @@ function newMathQuestion() {
   }
   return { prompt: `${left} ${operation} ${right}`, answer };
 }
+
+const MUSIC_API = "https://commons.wikimedia.org/w/api.php";
+const MUSIC_LICENSE = /^(?:CC0(?:\s.*)?|Public domain|CC BY(?:-SA)?(?:\s.*)?)$/i;
+
+function musicPlainText(value, limit = 180) {
+  const parsed = new DOMParser().parseFromString(String(value ?? ""), "text/html");
+  return (parsed.body.textContent || "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function musicTrackFromPage(page) {
+  const info = page.imageinfo?.[0];
+  if (!info?.url || !info?.descriptionurl) return null;
+  let mediaUrl;
+  let descriptionUrl;
+  try { mediaUrl = new URL(info.url); descriptionUrl = new URL(info.descriptionurl); } catch { return null; }
+  if (mediaUrl.protocol !== "https:" || mediaUrl.hostname !== "upload.wikimedia.org" || descriptionUrl.protocol !== "https:" || descriptionUrl.hostname !== "commons.wikimedia.org") return null;
+  const extension = mediaUrl.pathname.split(".").pop()?.toLowerCase();
+  if (!extension || !["mp3", "ogg", "oga", "wav", "flac"].includes(extension)) return null;
+  const mime = ({ mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", wav: "audio/wav", flac: "audio/flac" })[extension];
+  if (!musicAudio.canPlayType(mime)) return null;
+  const meta = info.extmetadata ?? {};
+  const license = musicPlainText(meta.LicenseShortName?.value, 60);
+  if (!MUSIC_LICENSE.test(license)) return null;
+  const rawTitle = page.title.replace(/^File:/i, "");
+  const title = musicPlainText(meta.ObjectName?.value || rawTitle.replace(/\.(mp3|ogg|oga|wav|flac)$/i, "").replace(/_/g, " "), 120);
+  const artist = musicPlainText(meta.Artist?.value || meta.Credit?.value || "Unknown creator", 120);
+  return { id: String(page.pageid), title: title || rawTitle, artist: artist || "Unknown creator", license,
+    licenseUrl: /^https:\/\//.test(meta.LicenseUrl?.value || "") ? meta.LicenseUrl.value : "https://commons.wikimedia.org/wiki/Commons:Licensing",
+    url: mediaUrl.href, pageUrl: descriptionUrl.href };
+}
+
+async function searchMusic(query) {
+  const results = $("#music-results");
+  const status = $("#music-status");
+  if (!results || !status) return;
+  const term = String(query || "music").trim().slice(0, 100) || "music";
+  state.music.searchAbort?.abort();
+  const controller = new AbortController();
+  state.music.searchAbort = controller;
+  status.textContent = "Searching free music…";
+  results.replaceChildren();
+  const params = new URLSearchParams({ action: "query", format: "json", origin: "*", generator: "search", gsrsearch: `filetype:audio ${term}`, gsrnamespace: "6", gsrlimit: "40", prop: "imageinfo", iiprop: "url|extmetadata" });
+  try {
+    const response = await fetch(`${MUSIC_API}?${params}`, { signal: controller.signal, headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`Music search returned HTTP ${response.status}.`);
+    const data = await response.json();
+    if (state.music.searchAbort !== controller) return;
+    const pages = Object.values(data.query?.pages ?? {}).sort((a, b) => a.index - b.index);
+    state.music.results = pages.map(musicTrackFromPage).filter(Boolean);
+    renderMusicResults();
+    status.textContent = state.music.results.length ? `${state.music.results.length} playable, freely licensed track${state.music.results.length === 1 ? "" : "s"} found.` : "No playable tracks found. Try another title or artist.";
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    status.textContent = "Music search is unavailable right now. Please try again.";
+    toast(error.message || "Could not search free music.");
+  }
+}
+
+function renderMusicResults() {
+  const root = $("#music-results");
+  if (!root) return;
+  root.innerHTML = state.music.results.length ? state.music.results.map((track, index) => `
+    <article class="music-result"><div class="music-result-copy"><strong>${escapeHtml(track.title)}</strong><span>${escapeHtml(track.artist)}</span><small>${escapeHtml(track.license)}</small></div>
+    <div class="music-result-actions"><button class="secondary-button" type="button" data-music-play="${index}">Play</button><button class="text-button" type="button" data-music-add="${index}">＋ Queue</button></div>
+    <a href="${escapeHtml(track.pageUrl)}" target="_blank" rel="noopener noreferrer">Source &amp; attribution</a></article>`).join("") : "";
+}
+
+function musicTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+}
+
+function updateMusicProgress() {
+  const progress = $("#music-progress");
+  const elapsed = $("#music-elapsed");
+  const duration = $("#music-duration");
+  if (progress && !progress.matches(":active")) progress.value = musicAudio.duration ? String(Math.round((musicAudio.currentTime / musicAudio.duration) * 1000)) : "0";
+  if (elapsed) elapsed.textContent = musicTime(musicAudio.currentTime);
+  if (duration) duration.textContent = musicTime(musicAudio.duration);
+}
+
+function renderMusicDock() {
+  const dock = $("#music-dock");
+  if (!dock) return;
+  const track = state.music.current;
+  dock.hidden = !track;
+  if (!track) { dock.replaceChildren(); return; }
+  dock.innerHTML = `<div class="music-dock-track"><span class="music-dock-mark" aria-hidden="true">♫</span><div><strong>${escapeHtml(track.title)}</strong><small>${escapeHtml(track.artist)}</small></div></div>
+    <div class="music-dock-main"><div class="music-dock-buttons"><button type="button" data-music-action="previous" aria-label="Previous track" title="Previous">|◀</button><button type="button" data-music-action="toggle" aria-label="${musicAudio.paused ? "Play" : "Pause"}" title="${musicAudio.paused ? "Play" : "Pause"}">${musicAudio.paused ? "▶" : "Ⅱ"}</button><button type="button" data-music-action="next" aria-label="Next track" title="Next">▶|</button></div><div class="music-progress-row"><span id="music-elapsed">${musicTime(musicAudio.currentTime)}</span><input id="music-progress" type="range" min="0" max="1000" value="${musicAudio.duration ? Math.round((musicAudio.currentTime / musicAudio.duration) * 1000) : 0}" aria-label="Seek music"><span id="music-duration">${musicTime(musicAudio.duration)}</span></div></div>
+    <div class="music-dock-extras"><label title="Volume">♪ <input id="music-volume" type="range" min="0" max="100" value="${Math.round(musicAudio.volume * 100)}" aria-label="Music volume"></label><button type="button" data-music-action="open" aria-label="Open music player" title="Open player">☷</button><button type="button" data-music-action="stop" aria-label="Stop music" title="Stop">×</button></div>`;
+  $("#music-progress", dock).addEventListener("input", (event) => { if (Number.isFinite(musicAudio.duration)) musicAudio.currentTime = (Number(event.target.value) / 1000) * musicAudio.duration; });
+  $("#music-volume", dock).addEventListener("input", (event) => { musicAudio.volume = Number(event.target.value) / 100; });
+}
+
+function playMusicIndex(index) {
+  const track = state.music.queue[index];
+  if (!track) return;
+  state.music.currentIndex = index;
+  state.music.current = track;
+  musicAudio.src = track.url;
+  musicAudio.load();
+  renderMusicDock();
+  void musicAudio.play().catch(() => toast("This track could not start. Try another one."));
+  renderMusicQueue();
+}
+
+function renderMusicQueue() {
+  const root = $("#music-queue");
+  if (!root) return;
+  root.innerHTML = state.music.queue.length ? state.music.queue.map((track, index) => `<button type="button" class="music-queue-item${index === state.music.currentIndex ? " active" : ""}" data-music-queue="${index}"><span>${escapeHtml(track.title)}</span><small>${escapeHtml(track.artist)}</small></button>`).join("") : `<p class="muted music-queue-empty">Your queue is empty.</p>`;
+}
+
+function queueMusicTrack(track) {
+  if (!track) return;
+  state.music.queue.push(track);
+  const index = state.music.queue.length - 1;
+  if (!state.music.current) playMusicIndex(index); else renderMusicQueue();
+  toast("Added to your music queue.");
+}
+
+function advanceMusicTrack() {
+  const next = state.music.currentIndex + 1;
+  if (next < state.music.queue.length) playMusicIndex(next);
+  else { musicAudio.pause(); musicAudio.currentTime = 0; renderMusicDock(); }
+}
+
+function openMusicPlayer() {
+  if (!state.account) return;
+  const content = `<div class="music-player"><p class="music-source-note">Free music from Wikimedia Commons. Only public-domain, CC0, CC BY and CC BY-SA tracks are listed. Each track links to its creator and license.</p><form id="music-search-form" class="music-search-form"><input id="music-search-query" type="search" maxlength="100" placeholder="Search by song, artist, or style…" aria-label="Search free music"><button class="primary-button" type="submit">Search</button></form><p id="music-status" class="music-status" role="status" aria-live="polite">Search for a song or artist to get started.</p><div id="music-results" class="music-results"></div><section class="music-queue"><div class="music-section-heading"><h3>Up next</h3><button id="music-clear-queue" class="text-button" type="button">Clear queue</button></div><div id="music-queue"></div></section></div>`;
+  openDialog({ title: "Music player", subtitle: "A soundtrack for your browsing.", content, wide: true });
+  $("#music-search-form").addEventListener("submit", (event) => { event.preventDefault(); void searchMusic($("#music-search-query").value); });
+  $("#music-results").addEventListener("click", (event) => {
+    const play = event.target.closest("[data-music-play]");
+    const add = event.target.closest("[data-music-add]");
+    if (play) { state.music.queue = [...state.music.results]; playMusicIndex(Number(play.dataset.musicPlay)); }
+    else if (add) queueMusicTrack(state.music.results[Number(add.dataset.musicAdd)]);
+  });
+  $("#music-queue").addEventListener("click", (event) => { const item = event.target.closest("[data-music-queue]"); if (item) playMusicIndex(Number(item.dataset.musicQueue)); });
+  $("#music-clear-queue").addEventListener("click", () => { state.music.queue = state.music.current ? [state.music.current] : []; state.music.currentIndex = state.music.current ? 0 : -1; renderMusicQueue(); });
+  renderMusicQueue();
+  if (!state.music.results.length) void searchMusic("music"); else renderMusicResults();
+  $("#music-search-query").focus();
+}
+
+$("#music-dock").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-music-action]");
+  if (!button) return;
+  const action = button.dataset.musicAction;
+  if (action === "toggle") { if (musicAudio.paused) void musicAudio.play().catch(() => toast("Playback could not resume.")); else musicAudio.pause(); }
+  if (action === "previous") { if (musicAudio.currentTime > 4) musicAudio.currentTime = 0; else playMusicIndex(Math.max(0, state.music.currentIndex - 1)); }
+  if (action === "next") advanceMusicTrack();
+  if (action === "open") openMusicPlayer();
+  if (action === "stop") { musicAudio.pause(); musicAudio.removeAttribute("src"); musicAudio.load(); state.music.current = null; state.music.queue = []; state.music.currentIndex = -1; renderMusicDock(); }
+});
+
+musicAudio.addEventListener("play", renderMusicDock);
+musicAudio.addEventListener("pause", renderMusicDock);
+musicAudio.addEventListener("ended", advanceMusicTrack);
+musicAudio.addEventListener("timeupdate", updateMusicProgress);
+musicAudio.addEventListener("error", () => { if (state.music.current) toast("This audio file is unavailable. Try the next track."); });
 
 function openGames() {
   if (!state.account?.permissions.includes("games") || !state.account.features.includes("games")) {
@@ -1843,6 +2008,11 @@ async function signOut(callServer = true) {
   }
   if (clear && state.account) localStorage.removeItem(getStorageKey("tabs"));
   state.gamesFetchAbort?.abort();
+  musicAudio.pause();
+  musicAudio.removeAttribute("src");
+  musicAudio.load();
+  state.music = { results: [], queue: [], currentIndex: -1, current: null, searchAbort: null };
+  renderMusicDock();
   closeGamePlayer();
   $("#games-surface").hidden = true;
   if (state.proxyReady) postProxy({ type: "nightjar:shutdown" });
@@ -1950,6 +2120,7 @@ $("#settings-open").addEventListener("click", openSettings);
 $("#theme-toggle").addEventListener("click", () => void cycleTheme());
 $("#help-open").addEventListener("click", openHelp);
 $("#games-open").addEventListener("click", openGames);
+$("#music-open").addEventListener("click", openMusicPlayer);
 $("#home-games").addEventListener("click", openGames);
 $("#home-social").addEventListener("click", openSocial);
 $("#games-home").addEventListener("click", showHome);
