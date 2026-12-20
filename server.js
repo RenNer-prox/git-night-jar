@@ -25,18 +25,18 @@ const ADMIN_SESSION_COOKIE = "nj_admin";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const SESSION_IDLE_MS = SESSION_MAX_AGE_MS;
-const PERMISSIONS = ["browse", "bookmarks", "history", "settings", "games", "support"];
-const FEATURES = ["bookmarks", "history", "settings", "games", "support"];
-const CUSTOMIZABLE_TOOLBAR_ITEMS = ["bookmarks-open", "history-open", "downloads-open", "games-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"];
+const PERMISSIONS = ["browse", "bookmarks", "history", "settings", "support"];
+const FEATURES = ["bookmarks", "history", "settings", "support"];
+const CUSTOMIZABLE_TOOLBAR_ITEMS = ["bookmarks-open", "history-open", "downloads-open", "open-regular", "theme-toggle", "settings-open", "help-open", "admin-link"];
 const DEFAULT_SITE_CONTROLS = {
   maintenanceMode: false,
   invitationsEnabled: true,
 };
 const DEFAULT_RANKS = [
-  { id: "basic", label: "Basic", permissions: ["browse", "games"], features: ["games"] },
-  { id: "basic-plus", label: "Basic+", permissions: ["browse", "bookmarks", "history", "games"], features: ["bookmarks", "history", "games"] },
-  { id: "full-minus", label: "Full-", permissions: ["browse", "bookmarks", "history", "settings", "games", "support"], features: ["bookmarks", "history", "settings", "games", "support"] },
-  { id: "owner", label: "Owner", permissions: ["browse", "bookmarks", "history", "settings", "games", "support"], features: ["bookmarks", "history", "settings", "games", "support"] },
+  { id: "basic", label: "Basic", permissions: ["browse"], features: [] },
+  { id: "basic-plus", label: "Basic+", permissions: ["browse", "bookmarks", "history"], features: ["bookmarks", "history"] },
+  { id: "full-minus", label: "Full-", permissions: ["browse", "bookmarks", "history", "settings", "support"], features: ["bookmarks", "history", "settings", "support"] },
+  { id: "owner", label: "Owner", permissions: ["browse", "bookmarks", "history", "settings", "support"], features: ["bookmarks", "history", "settings", "support"] },
 ];
 const BUILT_IN_RANK_IDS = new Set(DEFAULT_RANKS.map(({ id }) => id));
 const DEFAULT_SETTINGS = {
@@ -480,7 +480,7 @@ function createDatabase(path) {
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('proxy', 'games', 'custom')),
+      kind TEXT NOT NULL CHECK (kind IN ('proxy', 'custom')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(account_id, name)
@@ -701,6 +701,52 @@ function createDatabase(path) {
         ON moderation_events(account_id, created_at DESC);
       INSERT INTO schema_migrations(version, applied_at) VALUES (12, CURRENT_TIMESTAMP);
     `);
+  }
+  if (!db.prepare("SELECT version FROM schema_migrations WHERE version = 13").get()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const table of ["accounts", "ranks"]) {
+        for (const row of db.prepare(`SELECT id, permissions_json, features_json FROM ${table}`).all()) {
+          const permissions = safeJson(row.permissions_json, []).filter((item) => item !== "games");
+          const features = safeJson(row.features_json, []).filter((item) => item !== "games");
+          db.prepare(`UPDATE ${table} SET permissions_json = ?, features_json = ? WHERE id = ?`)
+            .run(JSON.stringify(permissions), JSON.stringify(features), row.id);
+        }
+      }
+      for (const row of db.prepare("SELECT id, permissions_json FROM tokens").all()) {
+        const permissions = safeJson(row.permissions_json, []).filter((item) => item !== "games");
+        db.prepare("UPDATE tokens SET permissions_json = ? WHERE id = ?").run(JSON.stringify(permissions), row.id);
+      }
+      for (const row of db.prepare("SELECT id, settings_json FROM accounts").all()) {
+        const settings = safeJson(row.settings_json, {});
+        if (Array.isArray(settings.toolbarOrder)) {
+          settings.toolbarOrder = settings.toolbarOrder.filter((item) => item !== "games-open");
+          db.prepare("UPDATE accounts SET settings_json = ? WHERE id = ?").run(JSON.stringify(settings), row.id);
+        }
+      }
+      db.prepare("DELETE FROM project_areas WHERE kind = 'games'").run();
+      db.exec(`
+        CREATE TABLE project_areas_new (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('proxy', 'custom')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE(account_id, name)
+        );
+        INSERT INTO project_areas_new(id, account_id, name, kind, created_at, updated_at)
+          SELECT id, account_id, name, kind, created_at, updated_at FROM project_areas;
+        DROP TABLE project_areas;
+        ALTER TABLE project_areas_new RENAME TO project_areas;
+        CREATE INDEX project_areas_by_account ON project_areas(account_id, created_at DESC);
+      `);
+      db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (13, CURRENT_TIMESTAMP)").run();
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
   return db;
 }
@@ -932,7 +978,6 @@ function createDefaultProjectAreas(db, accountId, now = new Date().toISOString()
   const insert = db.prepare(`INSERT OR IGNORE INTO project_areas(id, account_id, name, kind, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?)`);
   insert.run(randomUUID(), accountId, "Proxy", "proxy", now, now);
-  insert.run(randomUUID(), accountId, "games", "games", now, now);
 }
 
 function rowToToken(row) {
@@ -1054,7 +1099,6 @@ export async function createApp(options = {}) {
     return `http://127.0.0.1:${port}`;
   };
   const proxyOrigin = (req = null) => requestOrigin(req);
-  const gameOrigin = (req = null) => requestOrigin(req);
   const appOrigin = (req = null) => {
     if (configuredAppOrigin) return configuredAppOrigin;
     return requestOrigin(req);
@@ -1098,7 +1142,6 @@ export async function createApp(options = {}) {
   proxyMaintenanceTimer.unref();
   let server;
   let proxyServer;
-  let gameServer;
   const rammerhead = new RammerheadProxy({
     bindingAddress: options.host ?? env("HOST", "127.0.0.1"),
     port: Number(options.port ?? env("PORT", "4173")),
@@ -1846,7 +1889,6 @@ export async function createApp(options = {}) {
       sendJson(res, 200, {
         sessionId: engineSessionId,
         proxyOrigin: proxyOrigin(req),
-        gameOrigin: gameOrigin(req),
       });
       return;
     }
@@ -1856,7 +1898,6 @@ export async function createApp(options = {}) {
       requirePermission(user, "browse");
       sendJson(res, 200, {
         proxyOrigin: proxyOrigin(req),
-        gameOrigin: gameOrigin(req),
       });
       return;
     }
@@ -1923,8 +1964,8 @@ export async function createApp(options = {}) {
       requireCsrf(req, user);
       const body = await readBody(req);
       const kind = body.kind;
-      if (!["proxy", "games", "custom"].includes(kind)) throw new HttpError(400, "Choose Proxy, games, or a custom project area.");
-      const fallbackName = kind === "proxy" ? "Proxy" : kind === "games" ? "games" : "";
+      if (!["proxy", "custom"].includes(kind)) throw new HttpError(400, "Choose Proxy or a custom project area.");
+      const fallbackName = kind === "proxy" ? "Proxy" : "";
       const name = typeof body.name === "string" ? body.name.trim() : fallbackName;
       if (!name || name.length > 50 || /[\u0000-\u001f]/.test(name)) {
         throw new HttpError(400, "Project area name must be between 1 and 50 printable characters.");
@@ -1958,7 +1999,7 @@ export async function createApp(options = {}) {
       if (!name || name.length > 50 || /[\u0000-\u001f]/.test(name)) {
         throw new HttpError(400, "Project area name must be between 1 and 50 printable characters.");
       }
-      if (!["proxy", "games", "custom"].includes(kind)) throw new HttpError(400, "Choose Proxy, games, or a custom project area.");
+      if (!["proxy", "custom"].includes(kind)) throw new HttpError(400, "Choose Proxy or a custom project area.");
       const now = new Date().toISOString();
       try {
         db.prepare("UPDATE project_areas SET name = ?, kind = ?, updated_at = ? WHERE id = ? AND account_id = ?")
@@ -2523,7 +2564,7 @@ export async function createApp(options = {}) {
         "object-src 'none'",
         "form-action 'self'",
         "frame-ancestors 'none'",
-        `frame-src ${proxyOrigin(req)} ${gameOrigin(req)} 'self' https://www.youtube.com https://www.youtube-nocookie.com`,
+        `frame-src ${proxyOrigin(req)} 'self' https://www.youtube.com https://www.youtube-nocookie.com`,
         `img-src 'self' data: https:${isAdmin ? " blob:" : ""}`,
         "font-src 'self' data:",
         "style-src 'self' 'unsafe-inline'",
@@ -2538,7 +2579,7 @@ export async function createApp(options = {}) {
     const start = Date.now();
     const url = new URL(req.url, "http://nightjar.local");
     try {
-      if (url.pathname === "/api/shuffleDict" || (url.pathname !== "/games-player.html" && isRammerheadRequest(url))) {
+      if (url.pathname === "/api/shuffleDict" || isRammerheadRequest(url)) {
         await routeProxy(req, res);
       } else if (url.pathname.startsWith("/api/")) {
         res.setHeader("Access-Control-Allow-Origin", "*");
@@ -2551,8 +2592,6 @@ export async function createApp(options = {}) {
           return;
         }
         await routeApi(req, res, url);
-      } else if (url.pathname === "/games-player.html") {
-        await routeGame(req, res);
       } else {
         if (!["GET", "HEAD"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
         const pathname = url.pathname === "/" ? "/index.html" : (url.pathname === "/admin" ? "/admin.html" : url.pathname);
@@ -2592,48 +2631,6 @@ export async function createApp(options = {}) {
   webApp.use((req, res) => { void route(req, res); });
   server = createServer(webApp);
   proxyServer = server;
-  gameServer = server;
-
-  async function routeGame(req, res) {
-    const url = new URL(req.url, gameOrigin(req));
-    try {
-      if (!["GET", "HEAD"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
-      if (url.pathname !== "/games-player.html") throw new HttpError(404, "Not found.", "not_found");
-
-      const requestedAppOrigin = url.searchParams.get("appOrigin");
-      const parsedAppOrigin = new URL(validatedEmbedOrigin(requestedAppOrigin, req));
-
-      const data = await readFile(resolve(PUBLIC_ROOT, "games-player.html"));
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Cache-Control", "no-store");
-      res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Referrer-Policy", "no-referrer");
-      res.setHeader("Content-Security-Policy", [
-        "default-src https: http: data: blob:",
-        "base-uri https: http:",
-        "object-src 'none'",
-        "form-action https: http:",
-        `frame-ancestors ${parsedAppOrigin.origin}`,
-        "frame-src https: http: data: blob:",
-        "img-src https: http: data: blob:",
-        "font-src https: http: data: blob:",
-        "media-src https: http: data: blob:",
-        "script-src 'unsafe-inline' 'unsafe-eval' https: http: data: blob:",
-        "style-src 'unsafe-inline' https: http: data: blob:",
-        "connect-src https: http: ws: wss: data: blob:",
-        "worker-src blob: https: http:",
-      ].join("; "));
-      res.statusCode = 200;
-      res.end(req.method === "HEAD" ? undefined : data);
-    } catch (error) {
-      const known = error instanceof HttpError;
-      if (!known) console.error(JSON.stringify({ level: "error", message: error.message, path: url.pathname, method: req.method }));
-      res.statusCode = known ? error.status : 500;
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.setHeader("X-Content-Type-Options", "nosniff");
-      res.end(known ? error.message : "The game player could not be served.");
-    }
-  }
 
   async function routeProxy(req, res) {
     const url = new URL(req.url, proxyOrigin(req));
@@ -2761,7 +2758,6 @@ export async function createApp(options = {}) {
   return {
     server,
     proxyServer,
-    gameServer,
     db,
     stop() {
       clearInterval(proxyMaintenanceTimer);
@@ -2795,7 +2791,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       message: "Nightjar is ready",
       host,
       port,
-      endpoints: { app: "/", api: "/api", proxy: "/proxy-shell.html and /{sessionId}/…", games: "/games-player.html" },
+      endpoints: { app: "/", api: "/api", proxy: "/proxy-shell.html and /{sessionId}/…" },
       database: resolve(env("DATABASE_PATH", resolve(ROOT, "data/nightjar.sqlite"))),
     }));
     if (process.stdin.isTTY) {
@@ -2888,8 +2884,8 @@ Create options:
 --rank <rank-id>                 basic,basic-plus,full-minus,owner or custom
 --uses 1                         Every invitation is single-use
 --expires <date-or-timestamp>    e.g. 2026-12-31
---permissions <comma-list>       browse,bookmarks,history,settings,games,support
---features <comma-list|none>     bookmarks,history,settings,games,support
+--permissions <comma-list>       browse,bookmarks,history,settings,support
+--features <comma-list|none>     bookmarks,history,settings,support
  
 Each invitation can be redeemed once. The signed-in browser uses an HttpOnly cookie session;
 use \`token renew\` to issue a replacement. Only Owner rank

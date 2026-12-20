@@ -1,6 +1,6 @@
 # Nightjar
 
-A private browser with games, bookmarks, and an owner panel.
+A private browser with bookmarks, history, and an owner panel.
 
 ## Start
 

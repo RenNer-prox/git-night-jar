@@ -57,7 +57,7 @@ function cookieFrom(response, name) {
   return `${name}=${match[1]}`;
 }
 
-async function issueToken({ label, usageLimit = "", accountId = "", rank, friend = false, features = ["bookmarks", "history", "settings", "games"], permissions = ["browse", "bookmarks", "history", "settings", "games"] } = {}) {
+async function issueToken({ label, usageLimit = "", accountId = "", rank, friend = false, features = ["bookmarks", "history", "settings"], permissions = ["browse", "bookmarks", "history", "settings"] } = {}) {
   const { response, data } = await request("/api/admin/tokens", {
     method: "POST", cookie: adminCookie, csrf: adminCsrf,
     body: {
@@ -81,8 +81,6 @@ before(async () => {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
     proxyHost: "127.0.0.1",
     proxyPort: 0,
-    gameHost: "127.0.0.1",
-    gamePort: 0,
     appOrigin: "https://configured-ui.example",
     adminPassword: password,
     desktopSecret: "a".repeat(64),
@@ -112,7 +110,7 @@ after(async () => {
 test("serves the browser and keeps administrator routes isolated", async () => {
   const page = await fetch(`${baseUrl}/`);
   assert.equal(page.status, 200);
-  assert.match(page.headers.get("content-security-policy"), new RegExp(`frame-src http://127\\.0\\.0\\.1:${app.proxyServer.address().port} http://127\\.0\\.0\\.1:${app.gameServer.address().port}`));
+  assert.match(page.headers.get("content-security-policy"), new RegExp(`frame-src http://127\\.0\\.0\\.1:${app.proxyServer.address().port} 'self'`));
   assert.match(page.headers.get("content-security-policy"), /'self'/);
   assert.match(page.headers.get("content-security-policy"), /connect-src 'self' https:/);
   const pageHtml = await page.text();
@@ -120,11 +118,9 @@ test("serves the browser and keeps administrator routes isolated", async () => {
   assert.match(pageHtml, /allow="autoplay; encrypted-media; fullscreen; picture-in-picture;/);
   assert.equal((await fetch(`${baseUrl}/app.js`)).headers.get("access-control-allow-origin"), "*");
   assert.match(pageHtml, /id="help-open"/);
-  assert.match(pageHtml, /id="home-games"/);
   assert.match(pageHtml, /id="home-social"/);
   assert.match(pageHtml, /id="invite-username"/);
-  assert.match(pageHtml, /id="games-surface"/);
-  assert.match(pageHtml, /id="game-frame"[^>]*sandbox="allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads"/);
+  assert.doesNotMatch(pageHtml, /games-open|home-games|games-surface|game-frame/);
   assert.match(pageHtml, /id="youtube-frame"[^>]*referrerpolicy="origin"/);
   assert.match(pageHtml, /Videos that block embedding can be opened on YouTube/);
   assert.match(pageHtml, /Open original YouTube page/);
@@ -134,15 +130,9 @@ test("serves the browser and keeps administrator routes isolated", async () => {
   assert.equal(client.headers.get("cache-control"), "no-store");
   const appScript = await client.text();
   assert.match(appScript, /function openHelp\(\)/);
-  assert.match(appScript, /https:\/\/api\.bearstool\.com\/gamelinks/);
-  assert.match(appScript, /fetch\(targetUrl, \{ signal: fetchAbortController\.signal \}\)/);
-  assert.match(appScript, /let html = await response\.text\(\)/);
-  assert.match(appScript, /function openGames\(\)/);
   assert.match(appScript, /function openSocial\(\)/);
   assert.match(appScript, /function refreshSocial\(\)/);
-  assert.match(appScript, /function nightjarGameRoute\(address\)/);
-  assert.match(appScript, /nightjar:\/\/games\/\$\{encodeURIComponent\(game.id\)\}/);
-  assert.match(appScript, /postMessage\(\{ source: "nightjar-game-content", targetUrl, html \}, "\*"\)/);
+  assert.doesNotMatch(appScript, /gamelinks|openQuickMathGame|games-open/);
   assert.match(appScript, /function youtubeVideoId\(address\)/);
   assert.match(appScript, /function showYoutubeVideo\(tab, address/);
   assert.match(appScript, /YouTube video · embedded player/);
@@ -152,27 +142,15 @@ test("serves the browser and keeps administrator routes isolated", async () => {
   assert.match(await proxyShell.text(), /nightjar:youtube-navigate/);
   assert.match(appScript, /^function renderProjectAreas\(\)/m);
   assert.match(appScript, /^async function loadProjectAreas\(\)/m);
-  assert.match(appScript, /function openQuickMathGame\(\)/);
   assert.match(appScript, /function openProjectAreaDialog/);
   assert.match(appScript, /toolbarOrder/);
   const styles = await fetch(`${baseUrl}/styles.css`);
   assert.equal(styles.status, 200);
   const stylesheet = await styles.text();
-  assert.match(stylesheet, /\.game-catalog-card/);
   assert.match(stylesheet, /\.social-layout/);
+  assert.doesNotMatch(stylesheet, /game-catalog-card|math-game|games-surface/);
   assert.equal(app.server, app.proxyServer);
-  assert.equal(app.server, app.gameServer);
-  const gameOrigin = baseUrl;
-  const gamePlayer = await fetch(`${gameOrigin}/games-player.html?appOrigin=${encodeURIComponent(baseUrl)}`);
-  assert.equal(gamePlayer.status, 200);
-  assert.equal(gamePlayer.headers.get("x-frame-options"), null);
-  assert.match(gamePlayer.headers.get("content-security-policy"), new RegExp(`frame-ancestors ${baseUrl.replaceAll(".", "\\.")}`));
-  const rejectedGameParent = await fetch(`${gameOrigin}/games-player.html?appOrigin=${encodeURIComponent("https://attacker.example")}`);
-  assert.equal(rejectedGameParent.status, 403);
-  const gamePlayerHtml = await gamePlayer.text();
-  assert.match(gamePlayerHtml, /if \(!\/<base/);
-  assert.match(gamePlayerHtml, /targetUrl\.href\.slice\(0, targetUrl\.href\.lastIndexOf\("\/"\) \+ 1\)/);
-  assert.match(gamePlayerHtml, /document\.open\(\)[\s\S]*document\.write\(html\)[\s\S]*document\.close\(\)/);
+  assert.equal((await fetch(`${baseUrl}/games-player.html`)).status, 404);
   const adminPage = await fetch(`${baseUrl}/admin`);
   assert.equal(adminPage.status, 200);
   const adminCsp = adminPage.headers.get("content-security-policy");
@@ -198,11 +176,6 @@ test("serves the browser and keeps administrator routes isolated", async () => {
   });
   assert.equal(cloudflareProxyPage.status, 200, await cloudflareProxyPage.text());
   assert.match(cloudflareProxyPage.headers.get("content-security-policy"), new RegExp(`frame-ancestors ${cloudflareOrigin.replaceAll(".", "\\.")}`));
-  const cloudflareGamePage = await fetch(`${baseUrl}/games-player.html?appOrigin=${encodeURIComponent(cloudflareOrigin)}`, {
-    headers: { "CF-Visitor": JSON.stringify({ scheme: "https" }) },
-  });
-  assert.equal(cloudflareGamePage.status, 200);
-  assert.match(cloudflareGamePage.headers.get("content-security-policy"), new RegExp(`frame-ancestors ${cloudflareOrigin.replaceAll(".", "\\.")}`));
   const rejectedProxyParent = await fetch(`${proxyOrigin}/proxy-shell.html?appOrigin=${encodeURIComponent("https://attacker.example")}`);
   assert.equal(rejectedProxyParent.status, 403);
   const directProxyShell = await fetch(`${proxyOrigin}/proxy-shell.html`);
@@ -285,7 +258,7 @@ test("hashes invitation tokens, enforces permissions, and persists bookmarks, hi
   });
   assert.equal(grant.response.status, 200, JSON.stringify(grant.data));
   assert.equal(grant.data.proxyOrigin, `http://127.0.0.1:${app.proxyServer.address().port}`);
-  assert.equal(grant.data.gameOrigin, `http://127.0.0.1:${app.gameServer.address().port}`);
+  assert.equal(Object.hasOwn(grant.data, "gameOrigin"), false);
   assert.match(grant.data.sessionId, /^[a-f0-9]{32}$/i);
   const cloudflareConfig = await request("/api/browser/config", {
     cookie: userCookie,
@@ -293,7 +266,7 @@ test("hashes invitation tokens, enforces permissions, and persists bookmarks, hi
   });
   assert.equal(cloudflareConfig.response.status, 200);
   assert.equal(cloudflareConfig.data.proxyOrigin, `https://127.0.0.1:${app.server.address().port}`);
-  assert.equal(cloudflareConfig.data.gameOrigin, cloudflareConfig.data.proxyOrigin);
+  assert.equal(Object.hasOwn(cloudflareConfig.data, "gameOrigin"), false);
   const alternateOrigin = `http://localhost:${app.server.address().port}`;
   const alternateHostGrant = await request("/api/browser/grant", {
     method: "POST",
@@ -305,7 +278,6 @@ test("hashes invitation tokens, enforces permissions, and persists bookmarks, hi
   });
   assert.equal(alternateHostGrant.response.status, 200, JSON.stringify(alternateHostGrant.data));
   assert.equal(alternateHostGrant.data.proxyOrigin, `http://localhost:${app.proxyServer.address().port}`);
-  assert.equal(alternateHostGrant.data.gameOrigin, `http://localhost:${app.gameServer.address().port}`);
   const proxyPort = app.proxyServer.address().port;
   const proxiedPage = `${grant.data.proxyOrigin}/${grant.data.sessionId}/https://example.org/`;
   const blockedLoopback = await fetch(`${grant.data.proxyOrigin}/${grant.data.sessionId}/http://127.0.0.1:${proxyPort}/`);
@@ -737,19 +709,19 @@ test("provides the four built-in ranks and protects built-in presets", async () 
   const ranks = await runAdminCommand(["ranks"], { databasePath: join(tempDirectory, "nightjar.sqlite") });
   const byId = new Map(ranks.items.map((rank) => [rank.id, rank]));
   assert.deepEqual(["basic", "basic-plus", "full-minus", "owner"].map((id) => byId.get(id)?.label), ["Basic", "Basic+", "Full-", "Owner"]);
-  assert.deepEqual(byId.get("basic").features, ["games"]);
-  assert.deepEqual(byId.get("basic-plus").features, ["bookmarks", "history", "games"]);
+  assert.deepEqual(byId.get("basic").features, []);
+  assert.deepEqual(byId.get("basic-plus").features, ["bookmarks", "history"]);
   assert.equal(byId.has("ai"), false);
   assert.ok(byId.get("full-minus").features.includes("settings"));
   assert.deepEqual(byId.get("owner").features, byId.get("full-minus").features);
   const basicToken = await runAdminCommand(["token", "make", "Basic invite", "basic"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
-  assert.deepEqual(basicToken.features, ["games"]);
+  assert.deepEqual(basicToken.features, []);
   const basicPlusToken = await runAdminCommand(["token", "make", "Basic plus invite", "basic-plus"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
-  assert.deepEqual(basicPlusToken.features, ["bookmarks", "history", "games"]);
+  assert.deepEqual(basicPlusToken.features, ["bookmarks", "history"]);
   const fullToken = await runAdminCommand(["token", "make", "Full invite", "full-minus"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
@@ -761,7 +733,7 @@ test("provides the four built-in ranks and protects built-in presets", async () 
   await assert.rejects(runAdminCommand(["ranks", "delete", "owner"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   }), /Built-in access ranks cannot be removed/);
-  const custom = await runAdminCommand(["ranks", "create", "Study group", "--permissions", "browse,games,support", "--features", "games,support"], {
+  const custom = await runAdminCommand(["ranks", "create", "Study group", "--permissions", "browse,support", "--features", "support"], {
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
   assert.equal(custom.id, "study-group");
@@ -769,7 +741,7 @@ test("provides the four built-in ranks and protects built-in presets", async () 
     databasePath: join(tempDirectory, "nightjar.sqlite"),
   });
   assert.equal(customToken.rank, custom.id);
-  assert.deepEqual(customToken.features, ["games", "support"]);
+  assert.deepEqual(customToken.features, ["support"]);
   const removed = await runAdminCommand(["ranks", "delete", custom.id], { databasePath: join(tempDirectory, "nightjar.sqlite") });
   assert.equal(removed.type, "rank-deleted");
   const preserved = await runAdminCommand(["token", "renew", customToken.accountId, "Classroom replacement"], {
@@ -798,7 +770,7 @@ test("removes legacy AI rank grants without upgrading access", async () => {
       .run(permissions, invite.id);
     legacyApp.db.prepare("UPDATE site_settings SET value_json = ? WHERE key = 'controls'")
       .run(JSON.stringify({ maintenanceMode: false, invitationsEnabled: true, assistantEnabled: true }));
-    legacyApp.db.prepare("DELETE FROM schema_migrations WHERE version = 11").run();
+    legacyApp.db.prepare("DELETE FROM schema_migrations WHERE version IN (11, 13)").run();
   } finally {
     legacyApp.stop();
     legacyApp.db.close();
@@ -810,10 +782,10 @@ test("removes legacy AI rank grants without upgrading access", async () => {
     const token = migratedApp.db.prepare("SELECT rank, permissions_json FROM tokens LIMIT 1").get();
     assert.equal(account.rank, "basic-plus");
     assert.equal(token.rank, "basic-plus");
-    assert.deepEqual(JSON.parse(account.permissions_json), ["browse", "bookmarks", "history", "games"]);
-    assert.deepEqual(JSON.parse(account.features_json), ["bookmarks", "history", "games"]);
-    assert.deepEqual(JSON.parse(account.settings_json).toolbarOrder, ["games-open"]);
-    assert.deepEqual(JSON.parse(token.permissions_json), ["browse", "bookmarks", "history", "games"]);
+    assert.deepEqual(JSON.parse(account.permissions_json), ["browse", "bookmarks", "history"]);
+    assert.deepEqual(JSON.parse(account.features_json), ["bookmarks", "history"]);
+    assert.deepEqual(JSON.parse(account.settings_json).toolbarOrder, []);
+    assert.deepEqual(JSON.parse(token.permissions_json), ["browse", "bookmarks", "history"]);
     assert.equal(migratedApp.db.prepare("SELECT id FROM ranks WHERE id = 'ai'").get(), undefined);
     assert.equal(migratedApp.db.prepare("PRAGMA table_info(tokens)").all().some((column) => column.name === "ai_usage_count"), false);
     const controls = JSON.parse(migratedApp.db.prepare("SELECT value_json FROM site_settings WHERE key = 'controls'").get().value_json);
@@ -927,7 +899,7 @@ test("API-mode bearer sessions work cross-origin without cookies and can be revo
   });
   assert.equal(grant.response.status, 200, JSON.stringify(grant.data));
   assert.equal(grant.response.headers.get("access-control-allow-origin"), "*");
-  assert.equal(grant.data.proxyOrigin, grant.data.gameOrigin);
+  assert.equal(Object.hasOwn(grant.data, "gameOrigin"), false);
 
   const logout = await request("/api/auth/logout", {
     method: "POST", origin, authorization, csrf: session.data.csrf, body: {},
@@ -985,7 +957,9 @@ test("project areas are private to each signed-in account", async () => {
   assert.equal(firstLogin.response.status, 200, JSON.stringify(firstLogin.data));
   const firstCookie = cookieFrom(firstLogin.response, "nj_session");
   const defaults = await request("/api/project-areas", { cookie: firstCookie });
-  assert.deepEqual(defaults.data.items.map((area) => area.label).sort(), ["Alex's Proxy", "Alex's games"].sort());
+  assert.deepEqual(defaults.data.items.map((area) => area.label).sort(), ["Alex's Proxy"].sort());
+  const rejectedGamesArea = await request("/api/project-areas", { method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf, body: { kind: "games", name: "Games" } });
+  assert.equal(rejectedGamesArea.response.status, 400);
   const created = await request("/api/project-areas", {
     method: "POST", cookie: firstCookie, csrf: firstLogin.data.csrf,
     body: { kind: "custom", name: "Research" },
@@ -997,7 +971,7 @@ test("project areas are private to each signed-in account", async () => {
   const secondLogin = await signIn(secondInvite.token);
   assert.equal(secondLogin.response.status, 200, JSON.stringify(secondLogin.data));
   const secondCookie = cookieFrom(secondLogin.response, "nj_session");
-  assert.deepEqual((await request("/api/project-areas", { cookie: secondCookie })).data.items.map((area) => area.label).sort(), ["Morgan's Proxy", "Morgan's games"].sort());
+  assert.deepEqual((await request("/api/project-areas", { cookie: secondCookie })).data.items.map((area) => area.label).sort(), ["Morgan's Proxy"].sort());
   assert.equal((await request(`/api/project-areas/${created.data.item.id}`, {
     method: "DELETE", cookie: secondCookie, csrf: secondLogin.data.csrf,
   })).response.status, 404);
@@ -1009,11 +983,11 @@ test("project areas are private to each signed-in account", async () => {
 });
 
 test("Full- customization is permission-gated", async () => {
-  const basic = await issueToken({ label: "Basic account", rank: "basic", permissions: ["browse", "games"], features: ["games"] });
+  const basic = await issueToken({ label: "Basic account", rank: "basic", permissions: ["browse"], features: [] });
   const basicLogin = await signIn(basic.token);
   assert.equal(basicLogin.response.status, 200, JSON.stringify(basicLogin.data));
   const basicCookie = cookieFrom(basicLogin.response, "nj_session");
-  const customOrder = ["admin-link", "help-open", "settings-open", "theme-toggle", "open-regular", "games-open", "downloads-open", "history-open", "bookmarks-open"];
+  const customOrder = ["admin-link", "help-open", "settings-open", "theme-toggle", "open-regular", "downloads-open", "history-open", "bookmarks-open"];
   const denied = await request("/api/settings", {
     method: "PUT", cookie: basicCookie, csrf: basicLogin.data.csrf,
     body: { settings: { ...basicLogin.data.account.settings, customTitle: "Not allowed", customIcon: "X", toolbarOrder: customOrder } },

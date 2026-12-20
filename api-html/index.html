@@ -69,7 +69,6 @@
               <button id="bookmarks-open" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Bookmarks" title="Bookmarks"></button>
               <button id="history-open" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Browsing history" title="History"></button>
               <button id="downloads-open" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Downloads" title="Downloads"></button>
-              <button id="games-open" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Games" title="Games"></button>
               <button id="open-regular" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Open current page in a regular tab" title="Open current page in a regular tab" hidden></button>
               <button id="theme-toggle" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Change appearance" title="Change appearance"></button>
               <button id="settings-open" class="icon-button tool-icon" data-movable-toolbar-item draggable="false" aria-label="Settings" title="Settings"></button>
@@ -92,8 +91,7 @@
                 <input id="home-query" aria-label="Search the web" placeholder="Search privately or enter a web address">
                 <kbd>↵</kbd>
               </form>
-              <button id="home-games" class="secondary-button home-games-button" type="button"><span aria-hidden="true">▦</span> Browse games</button>
-              <button id="home-social" class="secondary-button home-games-button" type="button"><span aria-hidden="true">◌</span> Friends &amp; chat</button>
+              <button id="home-social" class="secondary-button home-action-button" type="button"><span aria-hidden="true">◌</span> Friends &amp; chat</button>
               <div class="quick-links" id="quick-links"></div>
               <section class="project-areas-card" id="project-areas-card" aria-labelledby="project-areas-title">
                 <div class="project-areas-heading"><div><span class="project-area-eyebrow">PRIVATE WORKSPACES</span><h2 id="project-areas-title">Project areas</h2></div><button id="project-area-create" class="secondary-button" type="button">＋ Add area</button></div>
@@ -111,25 +109,6 @@
             </div>
             <iframe id="page-frame" title="Nightjar Rammerhead browsing engine" referrerpolicy="no-referrer" allow="autoplay; encrypted-media; fullscreen; picture-in-picture; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
           </div>
-          <section id="games-surface" class="games-surface" aria-labelledby="games-title" hidden>
-            <header class="games-header">
-              <div><p class="eyebrow">PLAY SOMETHING NEW</p><h1 id="games-title">Games</h1><p>Games load directly from their source, outside the private browsing proxy.</p></div>
-              <div class="games-header-actions">
-                <button id="quick-math-launch" class="secondary-button" type="button">Quick Math</button>
-                <button id="games-home" class="icon-button" type="button" aria-label="Back to home" title="Back to home">⌂</button>
-              </div>
-            </header>
-            <div id="games-catalog">
-              <label class="games-search"><span aria-hidden="true">⌕</span><input id="games-search" type="search" aria-label="Search games" placeholder="Filter games by ID"></label>
-              <p id="games-status" class="games-status" role="status" aria-live="polite">Loading games…</p>
-              <div id="games-grid" class="games-grid"></div>
-              <button id="games-load-more" class="secondary-button games-load-more" type="button" hidden>Load more games</button>
-            </div>
-            <section id="game-player" class="game-player" aria-label="Game player" hidden>
-              <header class="game-player-header"><button id="game-player-back" class="secondary-button" type="button">← All games</button><strong id="game-player-title"></strong><button id="game-player-reload" class="secondary-button" type="button">Reload</button></header>
-              <iframe id="game-frame" title="Game" sandbox="allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write" referrerpolicy="no-referrer"></iframe>
-            </section>
-          </section>
           <div id="workspace-toast" class="workspace-toast" role="status" aria-live="polite"></div>
         </section>
         <footer class="status-bar">
