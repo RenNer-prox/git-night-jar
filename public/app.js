@@ -2107,6 +2107,13 @@ $("#workspace").addEventListener("drop", (event) => {
   if (text) void navigate(text.split("\n").find((line) => !line.startsWith("#"))?.trim() ?? text.trim());
 });
 
+// Ask before the browser workspace is unloaded (window close, tab close, or navigation away).
+// Browsers display their own confirmation wording for beforeunload dialogs.
+window.addEventListener("beforeunload", (event) => {
+  event.preventDefault();
+  event.returnValue = "";
+});
+
 async function bootstrap() {
   setupCursor();
   try {
